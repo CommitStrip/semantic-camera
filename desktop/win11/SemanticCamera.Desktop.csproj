@@ -9,6 +9,8 @@
     <UseWindowsForms>true</UseWindowsForms>
     <Nullable>enable</Nullable>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- 应用图标：由 docs/logo.svg 的几何生成（packaging/windows/semantic-camera.ico） -->
+    <ApplicationIcon>..\..\packaging\windows\semantic-camera.ico</ApplicationIcon>
     <AssemblyName>SemanticCamera.Desktop</AssemblyName>
     <RootNamespace>SemanticCamera.Desktop</RootNamespace>
     <Version>0.0.0</Version>

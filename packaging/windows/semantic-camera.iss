@@ -17,6 +17,14 @@
 #define BackendSubDir "backend"
 #define AppPublisher "SemanticCamera"
 
+; ---- 图标（应用、快捷方式、安装器自身共用同一个 .ico）----
+; 编译期做存在性检查：缺图标直接失败，不产出无图标的包。
+#define AppIconFile AddBackslash(SourcePath) + "semantic-camera.ico"
+#define AppIconName "semantic-camera.ico"
+#if FileExists(AppIconFile) == 0
+  #error "图标文件不存在: " + AppIconFile
+#endif
+
 ; ---- Production identity is immutable; TestMode is compile-only isolation ----
 #define AppIdDefault "{{BBA9D479-0BB1-4AF0-961A-CE9D645639B9}"
 #define AppIdTest "{{C292D0D0-7C37-4C6B-8AF0-1B2C3D4E5F60}"
@@ -157,6 +165,7 @@ AppVersion={#AppVersion}
 AppPublisher={#AppPublisher}
 ; 当前用户安装：不写 Program Files，不请求 UAC 提升
 PrivilegesRequired=lowest
+SetupIconFile={#AppIconFile}
 DefaultDirName={#SelectedDefaultDirName}
 ; 卸载登记：名称/版本/图标由上述字段自动写入 Windows"已安装的应用"
 UninstallDisplayName={#AppName}
@@ -187,6 +196,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; \
 ; 也不携带——与 csproj 的 StripWebView2ProfileFromPublish 目标互为冗余。
 Source: "{#AppSource}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; \
   Excludes: "SemanticCamera.Desktop.exe.WebView2,webview2,.mimosa"
+Source: "{#AppIconFile}"; DestDir: "{app}"; DestName: "{#AppIconName}"; Flags: ignoreversion
 ; WebView2 运行时引导程序（官方 Evergreen Bootstrapper，1.8 MB）随包分发：
 ; 装到 {tmp} 只在安装期用一次，不进安装目录、不占用户磁盘。
 ; 目的：用户**只装这一个包**即可使用，不必自己去官网下运行时。
@@ -197,13 +207,14 @@ Source: "{#BundledWebView2}"; DestDir: "{tmp}"; DestName: "MicrosoftEdgeWebview2
 
 [Icons]
 ; 开始菜单"语义摄像头"→用户桌面 EXE（非浏览器/BAT）
-Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExeName}"
+Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExeName}"; \
+  IconFilename: "{app}\{#AppIconName}"
 ; 卸载入口（开始菜单）
 Name: "{autoprograms}\{#AppName}\{cm:UninstallProgram,{#AppName}}"; \
   Filename: "{uninstallexe}"
 ; 桌面快捷方式（Tasks: desktopicon 绑定；用户勾选才创建）
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExeName}"; \
-  Tasks: desktopicon
+  IconFilename: "{app}\{#AppIconName}"; Tasks: desktopicon
 
 #if TestModeActive == 0
 [Run]
