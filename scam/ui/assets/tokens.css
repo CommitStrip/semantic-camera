@@ -1,0 +1,66 @@
+/* tokens.css —— 设计令牌（唯一颜色/字号/间距来源）
+ * 深色为默认；[data-theme="light"] 提供浅色覆盖。
+ * 默认主题是「跟随系统」：theme.js 在 <html> 上写 data-theme，
+ * 并在系统配色变化时实时改写，因此这里只需要两套完整变量。
+ */
+:root{
+  color-scheme: dark;
+
+  --font: 'Microsoft YaHei UI','Segoe UI','Noto Sans CJK SC',sans-serif;
+  --mono: 'Cascadia Mono','Consolas','Noto Sans Mono CJK SC',monospace;
+
+  --bg-app:#0E1013; --bg-app-2:#121519;
+  --surface-1:#15181D; --surface-2:#1B1F25; --surface-3:#232831;
+  --surface-inset:#0B0D10;
+  /* 可编辑输入框底色：深色下用内凹色，浅色下必须是白底，否则和禁用态
+     的灰底分不出来。禁用态单独用 --input-disabled-bg。 */
+  --input-bg:var(--surface-inset);
+  --input-disabled-bg:var(--surface-3);
+  --stroke-1:rgba(255,255,255,.06); --stroke-2:rgba(255,255,255,.10);
+  --stroke-3:rgba(255,255,255,.16);
+  --text-1:#E6E8EB; --text-2:#A1A7B0; --text-3:#6B727C;
+  --text-on-accent:#FFFFFF;
+
+  --accent:#3D8BFD; --accent-hover:#5A9DFF; --accent-text:#6AABFF;
+  --accent-soft:rgba(61,139,253,.14);
+
+  --ok:#3DBA6F; --ok-soft:rgba(61,186,111,.14);
+  --warn:#E5A50A; --warn-soft:rgba(229,165,10,.14);
+  --danger:#F0524F; --danger-soft:rgba(240,82,79,.14);
+  --info:#4C9AFF; --info-soft:rgba(76,154,255,.14);
+  --neutral:#8A929C; --neutral-soft:rgba(138,146,156,.14);
+
+  --r-sm:4px; --r-md:6px; --r-lg:8px; --r-xl:12px;
+  --shadow-pop:0 8px 32px rgba(0,0,0,.45),0 0 0 1px var(--stroke-2);
+  --scrim:rgba(5,6,8,.62);
+
+  --rail-w:72px; --titlebar-h:32px; --topbar-h:56px;
+  --ease:cubic-bezier(.2,0,0,1);
+}
+
+:root[data-theme="light"]{
+  color-scheme: light;
+
+  --bg-app:#F3F4F6; --bg-app-2:#EEF0F3;
+  --surface-1:#FFFFFF; --surface-2:#F7F8FA; --surface-3:#EDEFF2;
+  --surface-inset:#E6E9ED;
+  /* 浅色下可编辑输入框用白底 + 边框；灰底只留给禁用态。 */
+  --input-bg:#FFFFFF;
+  --input-disabled-bg:#E5E7EB;
+  --stroke-1:rgba(0,0,0,.06); --stroke-2:rgba(0,0,0,.10);
+  --stroke-3:rgba(0,0,0,.16);
+  --text-1:#1A1D21; --text-2:#5B626B; --text-3:#8C939C;
+  --text-on-accent:#FFFFFF;
+
+  --accent:#0F6CDB; --accent-hover:#0B5CBD; --accent-text:#0F6CDB;
+  --accent-soft:rgba(15,108,219,.10);
+
+  --ok:#1F8F4E; --ok-soft:rgba(31,143,78,.12);
+  --warn:#B7790A; --warn-soft:rgba(183,121,10,.12);
+  --danger:#D13438; --danger-soft:rgba(209,52,56,.12);
+  --info:#0F6CDB; --info-soft:rgba(15,108,219,.10);
+  --neutral:#6B727C; --neutral-soft:rgba(107,114,124,.12);
+
+  --shadow-pop:0 8px 32px rgba(0,0,0,.14),0 0 0 1px var(--stroke-2);
+  --scrim:rgba(5,6,8,.42);
+}

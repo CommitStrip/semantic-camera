@@ -1,0 +1,192 @@
+/* layout.css —— 应用框架：导航栏、顶栏、内容区、抽屉、对话框、弹层 */
+
+.app{display:flex;height:100vh;background:
+  radial-gradient(1200px 600px at 0% 0%,var(--bg-app-2),var(--bg-app))}
+
+/* ---- 左侧导航栏 ---- */
+.rail{width:var(--rail-w);flex:none;display:flex;flex-direction:column;
+  align-items:center;padding:8px 0 12px;gap:4px}
+.rail a{width:60px;height:56px;border-radius:var(--r-lg);display:flex;
+  flex-direction:column;align-items:center;justify-content:center;gap:3px;
+  color:var(--text-2);text-decoration:none;font-size:11px;line-height:14px;
+  position:relative;transition:background 120ms var(--ease),
+  color 120ms var(--ease)}
+.rail a .i{width:20px;height:20px}
+.rail a:hover{background:var(--surface-1);color:var(--text-1)}
+.rail a.on{background:var(--surface-2);color:var(--text-1)}
+.rail a.on::before{content:"";position:absolute;left:-6px;top:18px;width:3px;
+  height:20px;border-radius:2px;background:var(--accent)}
+.rail a.on .i{color:var(--accent-text)}
+.rail .bottom{margin-top:auto;display:flex;flex-direction:column;gap:4px;
+  align-items:center}
+
+/* ---- 主区 ---- */
+.main{flex:1;min-width:0;display:flex;flex-direction:column;
+  background:var(--bg-app);border-top-left-radius:var(--r-xl);
+  border-left:1px solid var(--stroke-1);border-top:1px solid var(--stroke-1)}
+:root[data-theme="light"] .main{background:#F9FAFB}
+
+/* ---- 顶栏 ---- */
+/* 三列：左标题 / 中搜索（固定居中）/ 右操作。右区按钮多少都不会挤动搜索框。 */
+.topbar{height:var(--topbar-h);flex:none;display:grid;
+  grid-template-columns:minmax(150px,1fr) minmax(0,520px) minmax(150px,1fr);
+  align-items:center;gap:16px;padding:0 24px;
+  border-bottom:1px solid var(--stroke-1)}
+.topbar>.title-block,.topbar>h1{justify-self:start;min-width:0}
+.topbar .tb-right{justify-self:end;display:flex;align-items:center;
+  gap:8px;min-width:0}
+.topbar h1{font-size:20px;line-height:28px;font-weight:600;min-width:0;
+  white-space:nowrap}
+.topbar .title-block{min-width:0}
+.topbar .crumb{font-size:13px;color:var(--text-2);display:flex;
+  align-items:center;gap:4px;line-height:18px}
+.topbar .crumb button{font-size:13px;color:var(--text-2);padding:0;border:0;
+  background:none}
+.topbar .crumb button:hover{color:var(--accent-text);text-decoration:underline}
+.topbar .crumb h1{font-size:18px;line-height:24px}
+
+.search{width:100%;height:36px;display:flex;align-items:center;gap:8px;
+  padding:0 10px 0 12px;background:var(--surface-1);
+  border:1px solid var(--stroke-2);border-radius:var(--r-md);
+  color:var(--text-3);font-size:13px;margin:0;min-width:0;cursor:text}
+.search:focus-within{border-color:var(--stroke-3)}
+.search input{flex:1;min-width:0;border:0;background:none;outline:none;
+  font-size:13px;color:var(--text-1)}
+.search input::placeholder{color:var(--text-3)}
+.search .kbd{margin-left:auto}
+.kbd{font-size:11px;line-height:18px;padding:0 6px;border-radius:4px;
+  border:1px solid var(--stroke-2);color:var(--text-3);white-space:nowrap;
+  font-family:'Segoe UI',var(--font)}
+
+.status-pill{display:flex;align-items:center;gap:8px;height:32px;
+  padding:0 12px;border-radius:16px;background:var(--surface-1);
+  border:1px solid var(--stroke-1);font-size:13px;color:var(--text-2);
+  white-space:nowrap;flex:none}
+.status-pill:hover{background:var(--surface-2);color:var(--text-1)}
+
+.badge-count{position:absolute;top:4px;right:3px;min-width:16px;height:16px;
+  padding:0 4px;border-radius:8px;background:var(--danger);color:#fff;
+  font-size:10px;line-height:16px;text-align:center;font-weight:600}
+
+/* ---- 内容区 ---- */
+.content{flex:1;min-height:0;padding:20px 24px;overflow:auto;position:relative}
+/* 首页把内容区变成纵向弹性容器：横幅占自然高度，"页面本体"吃掉剩下的高度。
+   以前首页用 height:100%，而横幅宿主（即使没有横幅）仍在流里占 14px，
+   首页就正好被顶出视口 14px（实测「需要关注」底边 910 > 900）。 */
+.content.flush{padding-bottom:0;overflow:hidden;display:flex;
+  flex-direction:column}
+.content.grid2{display:flex;flex-direction:column;gap:14px;padding-bottom:0}
+
+/* ---- 弹层（状态胶囊、通知、下拉） ---- */
+.popover{position:fixed;z-index:60;min-width:240px;background:var(--surface-1);
+  border-radius:var(--r-lg);box-shadow:var(--shadow-pop);padding:8px;
+  animation:pop 200ms var(--ease)}
+@keyframes pop{from{opacity:0;transform:translateY(-4px)}to{opacity:1;
+  transform:none}}
+.popover .item{display:flex;align-items:center;gap:8px;width:100%;height:34px;
+  padding:0 10px;border-radius:var(--r-md);font-size:13px;color:var(--text-1);
+  background:none;border:0;text-align:left}
+.popover .item:hover{background:var(--surface-2)}
+.popover .item .meta{margin-left:auto;font-size:12px;color:var(--text-3)}
+.popover .sep{height:1px;background:var(--stroke-1);margin:6px 4px}
+
+/* ---- 右侧抽屉 ---- */
+.scrim{position:fixed;inset:0;background:var(--scrim);z-index:70;
+  animation:fade 200ms var(--ease)}
+@keyframes fade{from{opacity:0}to{opacity:1}}
+.drawer{position:fixed;top:0;right:0;bottom:0;width:480px;max-width:92vw;
+  background:var(--bg-app);border-left:1px solid var(--stroke-2);z-index:71;
+  display:flex;flex-direction:column;animation:slide 200ms var(--ease)}
+@keyframes slide{from{transform:translateX(24px);opacity:.6}to{transform:none;
+  opacity:1}}
+.drawer .dh{display:flex;align-items:center;gap:8px;padding:14px 20px;
+  border-bottom:1px solid var(--stroke-1)}
+.drawer .dh h2{font-size:16px;font-weight:600;min-width:0}
+.drawer .db{flex:1;min-height:0;overflow:auto;padding:14px 20px}
+
+/* ---- 对话框 ---- */
+.dialog{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);
+  width:820px;max-width:calc(100vw - 48px);max-height:calc(100vh - 48px);
+  background:var(--surface-1);border-radius:var(--r-xl);
+  box-shadow:var(--shadow-pop);z-index:71;display:flex;flex-direction:column;
+  overflow:hidden;animation:pop 200ms var(--ease)}
+.dialog.narrow{width:520px}
+.dialog .mh{display:flex;align-items:center;gap:8px;padding:16px 20px 0}
+.dialog .mh h2{font-size:18px;font-weight:600}
+.dialog .mb{padding:16px 20px;overflow:auto;flex:1;min-height:0}
+.dialog .mf{display:flex;align-items:center;gap:8px;padding:14px 20px;
+  border-top:1px solid var(--stroke-1);background:var(--surface-2)}
+
+/* ---- toast ---- */
+.toast-stack{position:fixed;right:24px;bottom:24px;z-index:90;display:flex;
+  flex-direction:column;gap:8px;align-items:flex-end}
+.toast{display:flex;align-items:center;gap:8px;padding:10px 14px;
+  border-radius:var(--r-md);background:var(--surface-3);
+  box-shadow:var(--shadow-pop);font-size:13px;color:var(--text-1);
+  animation:pop 200ms var(--ease);max-width:420px}
+.toast.ok>.i{color:var(--ok)}
+.toast.danger>.i{color:var(--danger)}
+.toast.warn>.i{color:var(--warn)}
+
+/* ---- 全站状态遮罩（启动中/未运行/未配置） ---- */
+.state-page{position:absolute;inset:0;display:flex;align-items:center;
+  justify-content:center;padding:24px;background:var(--bg-app);z-index:20}
+.state-page .inner{max-width:520px;display:flex;flex-direction:column;
+  align-items:center;gap:10px;text-align:center}
+.state-page .inner .t{font-size:16px;font-weight:600}
+.state-page .inner .d{font-size:13px;color:var(--text-3);line-height:20px}
+.state-page .inner .bar{width:220px;height:4px;border-radius:2px;
+  background:var(--surface-3);overflow:hidden;margin-top:4px}
+.state-page .inner .bar i{display:block;height:100%;width:45%;
+  background:var(--accent);border-radius:2px;animation:bar 1.4s var(--ease)
+  infinite alternate}
+@keyframes bar{from{width:12%}to{width:88%}}
+
+/* 页内横条栈。没有横条时不能占位：空 div 的 14px 外边距会把整页顶出视口。 */
+.banners{display:flex;flex-direction:column;gap:8px;margin-bottom:14px}
+.banners:empty{display:none}
+
+/* 页面级分栏 */
+.split{flex:1;min-height:0;display:grid;gap:16px}
+.split.events{grid-template-columns:500px minmax(0,1fr)}
+.split.playback{grid-template-columns:minmax(0,1fr) 360px}
+.split.home{grid-template-columns:minmax(0,1fr) 352px;gap:20px;height:100%}
+/* 设置与高级共用一套分栏：此前各有一套（200/28 与 188/24），
+   两页之间切换时侧栏宽度会跳一下，看起来像换了壳。 */
+.split.settings{grid-template-columns:200px minmax(0,1fr);gap:28px;
+  padding-top:0}
+
+/* 内容区顶部的二级标签（高级内部的「运行 / 记录」等分组切换）。
+   用下划线指示选中，与侧栏的整块高亮区分层级，不抢一级导航的视觉重量。 */
+.tabs{display:flex;flex-wrap:wrap;align-items:center;gap:2px;
+  border-bottom:1px solid var(--stroke-1);margin-bottom:16px}
+.tabs>button{position:relative;display:inline-flex;align-items:center;
+  gap:6px;height:34px;padding:0 10px;border:0;background:none;
+  color:var(--text-2);font-size:13px;cursor:pointer;
+  border-radius:var(--r-sm) var(--r-sm) 0 0}
+.tabs>button:hover{color:var(--text-1);background:var(--surface-2)}
+.tabs>button.on{color:var(--text-1)}
+.tabs>button.on::after{content:'';position:absolute;left:8px;right:8px;
+  bottom:-1px;height:2px;background:var(--accent);border-radius:1px}
+
+@media (max-width:1359px){
+  .split.home{grid-template-columns:minmax(0,1fr) 320px}
+}
+@media (max-width:1279px){
+  .split.events{grid-template-columns:minmax(0,1fr)}
+  .split.events .detail{display:none}
+}
+
+/* 二级导航（设置 / 高级） */
+.subnav{display:flex;flex-direction:column;gap:2px;align-content:start}
+.subnav .g{font-size:12px;color:var(--text-3);padding:4px 10px 6px}
+.subnav a,.subnav button{height:36px;display:flex;align-items:center;gap:10px;
+  padding:0 10px;border-radius:var(--r-md);font-size:13px;color:var(--text-2);
+  position:relative;text-align:left;background:none;border:0;width:100%}
+.subnav a:hover,.subnav button:hover{background:var(--surface-1);
+  color:var(--text-1)}
+.subnav a.on,.subnav button.on{background:var(--surface-2);color:var(--text-1)}
+.subnav a.on::before,.subnav button.on::before{content:"";position:absolute;
+  left:0;top:9px;bottom:9px;width:3px;border-radius:2px;
+  background:var(--accent)}
+.subnav .sep{height:1px;background:var(--stroke-1);margin:10px 4px}

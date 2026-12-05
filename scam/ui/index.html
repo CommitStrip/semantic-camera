@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark" data-theme-mode="system">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<title>语义摄像头</title>
+<link rel="icon" href="assets/icons.svg">
+<link rel="stylesheet" href="assets/tokens.css">
+<link rel="stylesheet" href="assets/base.css">
+<link rel="stylesheet" href="assets/layout.css">
+<link rel="stylesheet" href="assets/pages.css">
+<script>
+  // 主题必须尽早应用，避免浅色模式下先闪一帧深色。
+  (function () {
+    var mode = 'system';
+    try {
+      var stored = localStorage.getItem('scam.ui.theme');
+      if (stored === 'dark' || stored === 'light' || stored === 'system') mode = stored;
+    } catch (error) { /* 存储不可用时按跟随系统 */ }
+    var light = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches;
+    var theme = mode === 'system' ? (light ? 'light' : 'dark') : mode;
+    document.documentElement.setAttribute('data-theme', theme);
+    document.documentElement.setAttribute('data-theme-mode', mode);
+    document.documentElement.style.colorScheme = theme;
+  })();
+</script>
+</head>
+<body>
+  <!-- 图标 sprite：本地文件，不走 CDN、不用图标字体 -->
+  <div id="sprite-host" hidden aria-hidden="true"></div>
+
+  <div class="app" id="app">
+    <nav class="rail" id="rail" aria-label="主导航"></nav>
+    <div class="main">
+      <header class="topbar" id="topbar"></header>
+      <main class="content" id="view" tabindex="-1"></main>
+    </div>
+  </div>
+
+  <!-- 弹层 / 抽屉 / 对话框 / toast 的挂载点 -->
+  <div id="portal"></div>
+  <div class="toast-stack" id="toast-stack" role="status" aria-live="polite"></div>
+
+  <noscript>这个页面需要启用脚本才能显示摄像头画面与事件。</noscript>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>

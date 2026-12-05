@@ -1,0 +1,97 @@
+语义摄像头 Win11 发行包 · 第三方声明
+====================================
+
+本发行包内嵌以下第三方运行库（均为官方发布版本，不含源码修改）。
+各项目版权归其作者所有，按各自许可分发。
+
+许可证全文随包放在 licenses/ 目录；若该目录缺失，可按下表链接到各项目
+官方仓库取得原文。项目自身代码采用 MIT（见 LICENSE）。
+
+随包内嵌的运行库
+----------------
+
+1. numpy
+   - 许可：BSD 3-Clause
+   - 项目：https://numpy.org
+   - 文本：licenses/numpy-LICENSE.txt
+
+2. OpenCV（opencv-python 轮子内的 OpenCV 库）
+   - 许可：Apache License 2.0
+   - 项目：https://opencv.org
+   - 文本：licenses/opencv-LICENSE.txt
+
+3. ONNX Runtime
+   - 许可：MIT License
+   - 项目：https://onnxruntime.ai
+   - 文本：licenses/onnxruntime-LICENSE.txt
+
+4. Pillow
+   - 许可：MIT-CMU License
+   - 项目：https://python-pillow.org
+   - 文本：licenses/pillow-LICENSE.txt
+
+5. psutil
+   - 许可：BSD 3-Clause
+   - 项目：https://github.com/giampaolo/psutil
+   - 文本：licenses/psutil-LICENSE.txt
+
+6. PyYAML
+   - 许可：MIT License
+   - 项目：https://pyyaml.org
+   - 文本：licenses/pyyaml-LICENSE.txt
+
+7. charset-normalizer
+   - 许可：MIT License
+   - 项目：https://github.com/jawah/charset_normalizer
+   - 文本：licenses/charset-normalizer-LICENSE.txt
+
+8. pywin32（Windows 平台绑定）
+   - 许可：**LGPL-2.1**
+   - 项目：https://github.com/mhammond/pywin32
+   - 文本：licenses/pywin32-LICENSE.txt
+   - 说明：以独立动态库形式随包，不改动其源码；按 LGPL-2.1 要求随附完整
+     许可证文本，源码可从上述项目地址取得。若你所在组织不接受 LGPL 组件，
+     可自行从构建中排除该模块（产品代码不直接调用它，它由 psutil 的
+     Windows 路径与打包工具链引入）。
+
+9. pyreadline3（Windows 控制台支持）
+   - 许可：BSD 3-Clause
+   - 项目：https://github.com/pyreadline3/pyreadline3
+   - 文本：licenses/pyreadline3-LICENSE.txt
+
+10. VUS 精简运行时（感知与取流）
+   - 来源：https://github.com/CommitStrip/video-understanding-skill
+   - 说明：本包内嵌其 source / smart_pipeline / io_utils 三个文件的精简运行时，
+     逐文件哈希清单见 _vendor/vus-manifest.json。
+   - 许可：沿用上游仓库许可，以上游仓库当前声明为准；
+     本包不代替你完成许可核对。
+
+可选组件（默认**不随包**）
+--------------------------
+
+人物检测模型（RTMDet-n，默认检测器）
+   - 上游：https://github.com/open-mmlab/mmdetection（Apache License 2.0）
+   - ONNX 转换件来源：https://huggingface.co/bukuroo/RTMDet-ONNX
+   - 校验值（SHA-256）：
+     02c067786c150044fea7ede0e802dd18a1114ee7d776a3125d2d2989b846eb26
+   - 本包**不分发**该权重：请用 `python scripts/model.py setup rtmdet-n-person`
+     或在「模型管理」面板下载，哈希不符会被拒绝落位。
+   - 精度提示：单段真实夜间画面人工真值对照（阈值 0.30）为有人帧漏检 11%、
+     空场景误报 2.9%。人贴画面边缘、躺倒跪伏会漏检——**不具备跌倒检测能力**。
+   - 若将来的构建启用 `--with-model` 随包模式，会在 win11-manifest.json 的
+     `model` 段声明名称、版本、来源 URL、许可与 SHA-256。
+
+用户自备的其它检测模型
+   - 程序支持 YOLO 格式 ONNX（用户自行提供）。
+   - Ultralytics YOLO 系列采用 AGPL-3.0：本项目**不**分发其权重、
+     也不把 YOLO 作为默认检测器；用户自备时由其自行承担许可义务。
+
+不含以下内容
+------------
+- 任何录像、测试视频或帧样本
+- 任何摄像头地址、账号或凭据
+- 任何用户配置、数据库或日志
+
+隐私说明
+--------
+默认仅监听 127.0.0.1，录像默认关闭，不向外部服务上传画面、日志或配置。
