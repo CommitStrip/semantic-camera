@@ -48,7 +48,10 @@ def test_candidate_hint_lifecycle_in_home(browser, tmp_path, theme):
         assert page.locator("[data-testid='today-panel']").inner_text().count(
             "未确认停留提示") == 1
         assert page.locator("[data-testid='event-list'] [data-event-id]").count() == 0
-        shots = Path(os.environ["SCAM_CANDIDATE_SCREENSHOT_DIR"])
+        # 截图是候选用例的人工复核产物，不是断言：未设置环境变量时
+        # 落到临时目录，用例照常通过；设置后仍按原路径收集。
+        shots = Path(os.environ.get("SCAM_CANDIDATE_SCREENSHOT_DIR",
+                                   tmp_path / "candidate-screenshots"))
         shots.mkdir(parents=True, exist_ok=True)
         page.screenshot(path=str(shots / f"candidate-active-{theme}.png"))
         store.transition_candidate_hints(hint["candidate_ref"], "retracted",

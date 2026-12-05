@@ -192,9 +192,6 @@ docs/                      Windows user guide, logo
 7. **Model text is not fact.** The UI always labels it "model supplemental description,
    possibly wrong, check against evidence"; model text can never close an event,
    suppress a notification or lift an alarm.
-8. **Three test failures are pre-existing** and unrelated to this first release: two
-   browser tests need `SCAM_CANDIDATE_SCREENSHOT_DIR`; one event-store watermark
-   assertion has a numeric mismatch.
 
 ## 🔒 Privacy Boundary
 
