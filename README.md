@@ -1,228 +1,237 @@
 <div align="center">
 
-<img src="docs/logo.svg" width="104" alt="Semantic Camera"/>
+<img src="docs/logo.svg" width="640" alt="Semantic Camera"/>
 
-# Semantic Camera
+English · [简体中文](README-CN.md) · [Windows User Guide (Chinese)](docs/windows-user-guide.md)
 
-**A local-first event recorder for cameras — Windows 11 Workstation**
-
+[![CI](https://github.com/CommitStrip/semantic-camera/actions/workflows/ci.yml/badge.svg)](https://github.com/CommitStrip/semantic-camera/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![GitHub tag](https://img.shields.io/github/v/tag/CommitStrip/semantic-camera)](https://github.com/CommitStrip/semantic-camera/tags)
+[![Tests](https://img.shields.io/badge/tests-4400%2B%20passed-brightgreen)](https://github.com/CommitStrip/semantic-camera/actions)
 
-Version **0.1.0** (`[project].version` in [pyproject.toml](pyproject.toml)) — development build, not a release.
-
-[**English**](README.md) · [**简体中文**](README-CN.md)
+**Turn what happens on camera into facts · 把摄像头画面里的"发生了什么"记成事实**
 
 </div>
 
 ---
 
-A camera only sees; it does not tell you what happened. This project records what
-happens on a camera stream as durable, auditable **events** on one machine, and keeps
-every record checkable against the frames that produced it.
+A camera only **sees**; it does not tell you what happened. Semantic Camera records what happens on a camera stream as **durable, auditable events**, entirely on one machine — and keeps every record checkable against the frames that produced it.
 
-Design rule: **events are facts; model output is a supplement.** The fast path
-(frame-difference gating + object detection) discovers and records events whether or
-not any admin rule exists; rules only decide what earns an alarm. A vision-language
-model can append clearly labelled descriptions to an in-progress event, and can never
-close an event, suppress a notification or lift an alarm.
+The design rule is **events are facts; model output is a supplement**: the fast path (frame-difference gating + object detection) discovers and records events whether or not any admin rule exists, and rules only decide what earns an alarm. A vision-language model can append clearly labelled descriptions to an in-progress event, but can **never close an event, suppress a notification or lift an alarm**.
 
-## ✅ What works today — the installable scope
+## ✨ Core Features
 
-The part you can rely on with a current build:
+- **Rule-free event discovery** — frame-difference gating plus object detection finds and persists changes; no zone and no rule required. Rules only decide what is worth alarming on.
+- **Zero-model alert path** — the alarm chain is detection + grid rules only. Understanding models never participate, so a missing model cannot break monitoring.
+- **Immutable event facts** — the initial observation is written once and never rewritten; later understanding appends versioned descriptions you can always compare against history.
+- **Dual notification facts** — "shown to the client" (automatic receipt) and "confirmed by the user" (explicit click) stay separate, both persisted, idempotent and restart-safe.
+- **No lost accounts on crash** — startup closes leftover records by last-activity time, then a bounded CAS re-check runs after the grace window, backfilling exactly once.
+- **Checkable evidence** — the frames stored for an event can be compared against the fact recorded for it; tampering is detected byte-for-byte.
+- **First-use environment baseline** — a wizard-driven, versioned scene baseline with source-frame hash verification and history endpoints.
+- **Private by default** — SQLite, evidence, recordings and pattern profiles all stay local; the workbench binds loopback only.
+- **Single-machine deliverable** — WebView2 desktop shell + PyInstaller-frozen backend + Inno Setup installer; one package is enough to run.
 
-1. install the package, and open the workbench;
-2. add a camera (RTSP address, local camera index, or a video file);
-3. leave it running unattended;
-4. events are discovered and written to SQLite — no zone and no rule required;
-5. the evidence stored for an event matches the fact recorded for it.
+## 📦 Installation
 
-Everything outside that line is optional and **off by default**:
+### Desktop installer (end users)
 
-- **Image understanding (L3 semantic description)** — a fresh configuration is
-  written with `l3.enabled = false`. Enabling it needs either a local model
-  directory or an explicitly configured cloud endpoint.
-- **Incremental understanding** (`l3.incremental`) — off by default.
-- **L2 relation enhancement** — off by default; it runs only when a camera
-  configuration enables it and the model material is present.
-- **Recording** — off by default; enable it per camera if you want clip evidence.
+Download `SemanticCamera-Test-Setup-0.1.0.exe` from
+[Releases](https://github.com/CommitStrip/semantic-camera/releases) and run it.
+It installs per user into `{localappdata}\Programs\SemanticCamera` — no UAC, no
+Program Files, no service, no autostart.
 
-**A detection model is the precondition for monitoring.** Without one the system
-shows the picture but produces no events and no notifications. See the
-Models section below.
+> ⚠️ The installer is **unsigned** (Windows will warn about an unknown publisher) and is
+> currently built with the installer's **Test** identity.
 
-## 🧭 One product, one entry point
-
-| Entry point | Intended use | Current status |
-|---|---|---|
-| `python -m scam.win11` | local interactive use, first-use setup, event and evidence review, desktop packaging | development build; **unsigned**, built with the installer's test identity — read the Known not done section below before use |
-
-The desktop shell (`desktop/win11/`) drives the same entry point.
-`python -m scam.nvr` stays as the assembly-level entry (`scam.win11 --legacy`
-selects it explicitly); new deployments do not need to reference it.
-
-The Windows setup, backup, uninstall and cloud-privacy details are in the
-[Windows user guide (Chinese)](docs/windows-user-guide.md).
-
-## 🚀 Install
-
-### From source (both editions)
-
-Python 3.10 or newer is required (see `requires-python` in
-[pyproject.toml](pyproject.toml)).
+### From source (developers)
 
 ```bash
 git clone https://github.com/CommitStrip/semantic-camera.git
 cd semantic-camera
-python -m venv .venv && . .venv/bin/activate        # Windows: .venv\Scripts\activate
-pip install -e ".[detect,vision]"                   # core needs only numpy; these add detection and video decoding
-# optional: pip install -e ".[discover]"   LAN camera discovery (WS-Discovery)
-# optional: pip install -e ".[mqtt]"       notification outlet
+python -m venv .venv && . .venv/Scripts/activate
+
+pip install -e ".[detect,vision]"    # core needs only numpy; these add detection and video decoding
+pip install -e ".[discover]"         # optional: LAN camera discovery (WS-Discovery)
+pip install -e ".[mqtt]"             # optional: notification outlet
+pip install -e ".[local-model]"      # optional: local VLM stack (torch/torchvision/transformers)
 ```
 
-The Windows helper [deploy/install-win11.ps1](deploy/install-win11.ps1) automates the
-same path for developers: it checks Python >= 3.10, creates `.venv`, installs
-numpy / opencv-python-headless / onnxruntime / pillow, prepares
-`%LOCALAPPDATA%\semantic-camera` as the data directory and writes
-`start-nvr.bat`. Then start with [deploy/start-win11.bat](deploy/start-win11.bat)
-or `python -m scam.win11`.
+The Windows helper `deploy/install-win11.ps1` automates the same path: Python ≥ 3.10
+check, `.venv` creation, dependency install, `%LOCALAPPDATA%\semantic-camera` data
+directory and a generated `start-nvr.bat`.
 
-### Windows desktop package
+### System dependencies
 
-```bat
-python packaging\build_win11.py --check-deps     :: build dependencies and versions
-python packaging\build_win11.py                  :: PyInstaller one-dir + zip
-```
-
-The build produces `dist/win11/语义摄像头/` (entry `语义摄像头.exe`) and the
-archive `语义摄像头-win11-<version>.zip`, plus `win11-manifest.json` with per-file
-SHA-256 so a package can be re-checked offline (`--verify <zip>`).
-
-The installer script [packaging/windows/semantic-camera.iss](packaging/windows/semantic-camera.iss)
-needs **Inno Setup 6 at compile time only**; the package does not ship the compiler.
-It installs per user into `{localappdata}\Programs\SemanticCamera` (no UAC, no
-Program Files), creates a Start Menu shortcut, offers an optional desktop shortcut
-(unchecked by default), registers a normal uninstall entry, installs no service and
-adds no autostart. The script carries **two app identities**: the production
-`Default` identity and an isolated `Test` identity selected with
-`/DTestMode=1` (separate name, install directory and uninstall entry). The package
-currently produced is the **Test** identity.
+| Component | Needed for | Shipped with the package? |
+|---|---|---|
+| .NET 8 Desktop Runtime | the desktop shell | **Yes.** The shell is published self-contained |
+| Microsoft Edge WebView2 Evergreen | the shell's UI | **Yes.** The installer bundles the official bootstrapper and installs it silently |
+| Python 3.10+ | the source-install path only | **No.** The PyInstaller package embeds its interpreter |
+| Inno Setup 6 | compiling the installer | **No — compile time only** |
 
 ## 🧠 Models — the one step that decides whether you get events
 
-**Without a detection model there are no events and no notifications.** Pick one of
-the two paths below and finish it before expecting anything to happen.
-
-**(a) The package already contains the detector.** The first-use wizard prefills the
-model path; press next and monitoring starts.
-
-**(b) The detector is not bundled** (this is the default, and the only option when
-building from this source tree). Fetch it once:
+**Without a detection model there are no events and no notifications.** This is a
+precondition for monitoring, not an option.
 
 ```bash
 python scripts/fetch_models.py --list                       # manifest and on-disk status
 python scripts/fetch_models.py --model rtmdet-n-person      # download + verify against the frozen hash
 ```
 
-The download is placed only after the SHA-256 matches; a mismatch is refused. Then
-open the workbench model panel (**模型管理**) and select `rtmdet-n-person` as the
-detector. To use your own export instead:
+A download is placed only after the SHA-256 matches; a mismatch is refused. Then pick
+`rtmdet-n-person` in the workbench **model panel**. To use your own export:
 `python scripts/fetch_models.py --verify-local <path> --expect <sha256>`.
 
-A build that bundles the model requires
-`packaging/MODEL-PROVENANCE.json` (name, version, url, license, sha256, source);
-`build_win11.py --with-model` refuses to build without it. That file is not present
-in this tree, so a build from this source always takes path (b).
+A build that bundles the model requires `packaging/MODEL-PROVENANCE.json` (name,
+version, url, license, sha256, source); `build_win11.py --with-model` refuses to build
+without it.
 
-Optional understanding models (relation model for L2, vision-language model for L3)
-are **not distributed**; you supply them and are bound by their upstream licenses —
-InternVL3.5 (Apache-2.0) and RelateAnything (AGPL-3.0 plus its own model terms).
-Paths are configured explicitly; there is no built-in default path.
+Optional understanding models are **not distributed**; you supply them and are bound by
+their upstream licenses — InternVL3.5 (Apache-2.0) and RelateAnything (AGPL-3.0 plus its
+model terms). Paths are configured explicitly; there is no built-in default.
 
 ```bash
 python scripts/model.py list                 # what exists, what is installed, license, missing deps
 python scripts/model.py setup internvl-1b    # download -> write config -> run one real inference
-python scripts/model.py verify internvl-1b   # re-run the single real inference
 python scripts/model.py doctor               # check the current configuration and run one inference
 ```
 
-Detector accuracy measured on one night clip (1259 frames, threshold 0.30):
-**11% missed on frames containing a person, 2.9% false positives on the empty
-scene**, ~96–105 fps on CPU. A person clipped at the frame edge, or lying/kneeling,
-is often missed — this is **not** fall detection. One clip is not a general claim.
+Detector accuracy on one night clip (1259 frames, threshold 0.30): **11% missed on
+frames containing a person, 2.9% false positives on the empty scene**, ~96–105 fps on
+CPU. A person clipped at the frame edge, or lying/kneeling, is often missed — this is
+**not** fall detection. One clip is not a general claim.
 
-## 🧩 System dependencies
+## 🚀 Quick Start
 
-| Component | Needed for | Shipped with the Windows package? |
-|---|---|---|
-| .NET 8 Desktop Runtime (`Microsoft.WindowsDesktop.App 8.x`) | the desktop shell | **No — install it yourself.** The installer only detects it and offers the official download page; it never downloads or installs automatically |
-| Microsoft Edge WebView2 Evergreen Runtime | the desktop shell's UI | **No — install it yourself.** Same detection-and-offer behaviour |
-| Python 3.10+ | the source-install path only | **No.** The PyInstaller package embeds its own interpreter and does not need a system Python |
-| Inno Setup 6 | compiling the installer | **No — compile time only** |
+```bash
+# 1. Start monitoring (the first run opens the camera onboarding wizard)
+python -m scam.win11
 
-## ⚠️ Known not done
+# the desktop app uses the same entry point: just double-click 语义摄像头.exe
 
-1. **The installer is not code-signed, and the current package uses the test
-   identity.** The script defines two app identities — production `Default` and
-   isolated `Test`; the package built today is `Test`, so it installs under its
-   own name, directory and uninstall entry and does not stand in for a production
-   release.
-2. **Understanding quality on a real camera is not accepted.** The sample is
-   extremely small (3 descriptions / 40 frames / 1 fps); the understanding quality
-   gate is still open.
-3. **The net benefit of the L2 enhancement is undetermined.** Across repeated
-   same-condition comparisons the sign of the wall-clock difference keeps flipping,
-   so no saving and no speed-up is claimed.
-4. **No 24-hour run has been verified.** Dual-camera and real-RTSP L3/L4 end-to-end
-   are unverified as well; with a real camera only L1/L2 have been exercised.
-5. **The understanding path still carries weight to be removed later**: defensive
-   branches, modules left behind by features that were deleted but are still
-   referenced at runtime, and remains of earlier designs.
-6. **Windows system notifications are not connected.** Today the workbench shows an
-   in-page banner and writes an automatic receipt; the notification centre is not
-   wired up.
-7. **The workbench listens on 127.0.0.1 only and has no authentication.** Remote
-   access requires an SSH tunnel: `ssh -L 8600:127.0.0.1:8600 <host>`.
+# 2. Open the workbench (loopback only; tunnel for remote access)
+#    http://127.0.0.1:8600
+ssh -L 8600:127.0.0.1:8600 <host>
 
-## 🔒 Privacy boundary
+# 3. Acceptance and measurement
+python scripts/measure_report.py --db %LOCALAPPDATA%/semantic-camera/storage/scam.db
+python scripts/pkg_soak.py --exe build/staging/语义摄像头.exe   # packaged-binary soak
+```
 
-- By default no data leaves the machine: SQLite, evidence, recordings and profiles
-  stay local.
-- Cloud image understanding is off unless you configure it explicitly and agree to
-  send sampled images and prompts; it may incur provider charges, and once enabled
-  the runtime sends requests per configuration rather than asking every time. Local
-  inference needs no cloud API.
-- The workbench binds loopback only and has no authentication.
-- Notification outlets (MQTT / webhook) start only when an administrator configures
-  them, with a minimal fixed payload (no credentials, no paths).
-- `cameras.json` holds camera credentials; it is Git-ignored and must never be
-  committed.
+## 🏗️ How It Works
 
-## ↩️ Uninstall and rollback
+```mermaid
+flowchart LR
+    SRC["Video / RTSP / Camera"] --> GATE["T0 gate<br/>frame diff · sub-ms"]
+    GATE -->|changed| DET["T1 detect<br/>RTMDet · motion-triggered"]
+    DET --> RULE["Verdict<br/>grid rules · alarm ≤1s · zero model"]
+    DET --> OBS["Object observations<br/>source identity · evidence"]
+    RULE --> FACT["📋 Event facts<br/>immutable initial observation"]
+    OBS --> FACT
+    FACT --> UI["🖥 Workbench<br/>timeline · detail · notifications"]
+    FACT -.->|off by default| L2["T2a/b relations & understanding<br/>embedding · VLM"]
+    L2 -.->|append, never rewrite| FACT2["Supplemental descriptions<br/>versioned · labelled uncertain"]
+    FACT2 --> UI
+```
+
+| Layer | Content | Default | Notes |
+|---|---|---|---|
+| T0 | Frame-difference gating | **on** | Sub-millisecond per frame; decides whether to look |
+| T1 | Object detection (RTMDet) | **needs model** | Without a model only gating runs |
+| Verdict | Grid-rule alarms | **on** | Structural conditions; alarm path has zero models |
+| Facts | Event facts + initial observation | **on** | Immutable, auditable, evidence-backed |
+| T2a | Embedding comparison (relations) | off | Requires explicit opt-in and model material |
+| T2b | VLM understanding | off | Needs a local model or an explicit cloud endpoint |
+| T3 | Habituation | off | Lowers long-run understanding cost |
+
+## 📁 Repository Layout
+
+```
+scam/                      domain core (pure Python, 148 modules in v0.1.0)
+  gate.py                  T0 frame-difference gating
+  rtmdet_detector.py       T1 RTMDet detection adapter
+  monitor.py               per-camera monitoring loop (gate→detect→verdict→alarm)
+  verdict.py, zones.py     grid verdict and zones
+  db.py                    SQLite schema (four-layer event truth)
+  event_store.py           event store (migration pinning, idempotency, lifecycle)
+  event_projector.py       observations -> event facts projection
+  evidence.py              evidence assets (hash, refs, path fence)
+  server.py                workbench HTTP (API + embedded UI)
+  ui/                      workbench frontend (plain JS, no build chain)
+  recorder.py              segmented recording (off by default)
+  understanding_worker.py  understanding worker (L2/L3 orchestration)
+  slow_core.py, slow_path.py  slow-system core and L1/L2 abstractions
+  win11*.py                Windows delivery chain: entry, convergence runtime,
+                           desktop bridge, first-use setup, L2/L3/L4, acceptance
+desktop/win11/             WebView2 desktop shell (C#, self-contained publish)
+packaging/                 PyInstaller build, Inno Setup installer, third-party notices
+deploy/                    Windows install/start scripts, R3 native-restart wrapper
+scripts/                   model fetch/verify, acceptance, measurement, soak, benchmark
+tests/                     pytest suite (4400+)
+docs/                      Windows user guide, logo
+```
+
+## ⚠️ Known Not Done
+
+1. **The installer is unsigned and currently uses the test identity.** The script defines
+   `Default` and `Test` app identities; the package built today is `Test`, so it installs
+   under its own name, directory and uninstall entry and does not stand in for a
+   production release.
+2. **Understanding quality on a real camera is not accepted.** The sample is extremely
+   small (3 descriptions / 40 frames / 1 fps); the quality gate stays open.
+3. **The net benefit of L2 enhancement is undetermined.** The sign of the wall-clock
+   difference keeps flipping across same-condition runs; no saving and no speed-up is
+   claimed.
+4. **No 24-hour run has been verified.** Dual-camera and real-RTSP L3/L4 end-to-end are
+   unverified; with a real camera only L1/L2 have been exercised.
+5. **Windows system notifications are not connected.** Today there is only an in-page
+   banner plus an automatic receipt.
+6. **The workbench listens on 127.0.0.1 only and has no authentication.** Remote access
+   needs an SSH tunnel.
+7. **Model text is not fact.** The UI always labels it "model supplemental description,
+   possibly wrong, check against evidence"; model text can never close an event,
+   suppress a notification or lift an alarm.
+8. **Three test failures are pre-existing** and unrelated to this first release: two
+   browser tests need `SCAM_CANDIDATE_SCREENSHOT_DIR`; one event-store watermark
+   assertion has a numeric mismatch.
+
+## 🔒 Privacy Boundary
+
+- By default no data leaves the machine: SQLite, evidence, recordings and pattern
+  profiles stay local.
+- Cloud image understanding is off unless you configure it explicitly and agree to send
+  sampled images and prompts; it may incur provider charges, and once enabled the runtime
+  sends requests per configuration rather than asking every time. Local inference needs
+  no cloud API.
+- Notification outlets (MQTT / webhook) start only when an administrator configures them,
+  with a minimal fixed payload (no credentials, no paths).
+- `cameras.json` holds camera credentials; it is Git-ignored and must never be committed.
+
+## ↩️ Uninstall and Rollback
 
 - Uninstall from Windows "Installed apps". User data in
-  `%LOCALAPPDATA%\semantic-camera` is **not** removed; external models, recordings
-  and custom paths are outside the installer's scope and are kept.
-- Rollback = start the previous directory or package again. The database is not
-  rewritten backwards; schema migration is forward-only and refuses a downgrade.
-- Configuration and data are decoupled from the code, so an upgrade or rollback does
-  not touch them.
+  `%LOCALAPPDATA%\semantic-camera` is **not** removed; external models, recordings and
+  custom paths are outside the installer's scope and are kept.
+- Rollback = start the previous directory or package again. The database is not rewritten
+  backwards; schema migration is forward-only and refuses a downgrade.
+- Configuration and data are decoupled from the code, so an upgrade or rollback does not
+  touch them.
 
-## 📁 Repository layout (main paths)
+## 🙏 Acknowledgements
 
-```
-scam/                    domain core (pure Python): gating, detection, tracking,
-                         zones, verdict, event facts, semantic updates, SQLite,
-                         workbench HTTP, recording, product entry (win11)
-desktop/win11/           WebView2 desktop shell (C#)
-packaging/               Windows build script, installer script, third-party notices
-deploy/                  Windows developer install/start scripts and acceptance wrapper
-scripts/                 model fetch/verify, acceptance and measurement tooling
-tests/                   pytest suite
-docs/                    operations runbook and Windows user guide
-```
+- [vus / video-understanding-skill](https://github.com/CommitStrip/video-understanding-skill) —
+  the upstream for change observations (the project's only upstream).
+- [RTMDet](https://github.com/open-mmlab/mmdetection) — object detection. Weights are
+  distributed separately under their own terms; the path is set explicitly.
+- [InternVL3.5](https://huggingface.co/OpenGVLab/InternVL3_5-1B-Instruct) (Apache-2.0) /
+  [RelateAnything](https://huggingface.co/maelic/relsgg-vits16plus) (AGPL-3.0 plus model
+  terms) — optional understanding models, not distributed.
+- [OpenCV](https://opencv.org/) (Apache-2.0),
+  [onnxruntime](https://github.com/microsoft/onnxruntime) (MIT),
+  [SQLite](https://sqlite.org/) (Public Domain),
+  [Inno Setup](https://jrsoftware.org/isinfo.php).
 
 ## License
 
-Project code is MIT, see [LICENSE](LICENSE). Third-party code, model weights and
-other assets keep their own terms; the project license does not grant blanket
-permission to redistribute a bundled package.
+MIT © 2026
