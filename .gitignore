@@ -56,6 +56,7 @@ auto.crt
 .DS_Store
 Thumbs.db
 nul
+CON
 
 # 本机历史/台架证据套件（阶段0分离：公共套件在 tests/，此目录本地保留不入库）
 /tests-local/
