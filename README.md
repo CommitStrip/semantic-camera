@@ -1,12 +1,12 @@
 <div align="center">
 
-<img src="docs/logo.svg" width="640" alt="Semantic Camera"/>
+<img src="docs/logo.svg" width="160" alt="Semantic Camera"/>
 
 English · [简体中文](README-CN.md) · [Windows User Guide (Chinese)](docs/windows-user-guide.md)
 
 [![CI](https://github.com/CommitStrip/semantic-camera/actions/workflows/ci.yml/badge.svg)](https://github.com/CommitStrip/semantic-camera/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![GitHub tag](https://img.shields.io/github/v/tag/CommitStrip/semantic-camera)](https://github.com/CommitStrip/semantic-camera/tags)
+[![Version](https://img.shields.io/badge/version-0.1.0-blue)](https://github.com/CommitStrip/semantic-camera/releases)
 [![Tests](https://img.shields.io/badge/tests-4400%2B%20passed-brightgreen)](https://github.com/CommitStrip/semantic-camera/actions)
 
 **Turn what happens on camera into facts · 把摄像头画面里的"发生了什么"记成事实**
