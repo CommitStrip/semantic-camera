@@ -6,7 +6,7 @@
 
 [![CI](https://github.com/CommitStrip/semantic-camera/actions/workflows/ci.yml/badge.svg)](https://github.com/CommitStrip/semantic-camera/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-0.1.0-blue)](https://github.com/CommitStrip/semantic-camera/releases)
+[![Version](https://img.shields.io/badge/version-0.2.0-blue)](https://github.com/CommitStrip/semantic-camera/releases)
 [![Tests](https://img.shields.io/badge/tests-4400%2B%20passed-brightgreen)](https://github.com/CommitStrip/semantic-camera/actions)
 
 **把摄像头画面里的"发生了什么"记成事实 · Turn what happens on camera into facts**
@@ -36,8 +36,9 @@
 ### 桌面安装包（普通用户）
 
 从 [Releases](https://github.com/CommitStrip/semantic-camera/releases) 下载
-`SemanticCamera-Test-Setup-0.1.0.exe`，双击安装。当前用户安装到
-`{localappdata}\Programs\SemanticCamera`，不请求 UAC、不写 Program Files、
+`SemanticCamera-Setup-0.2.0.exe`，双击安装。默认安装到
+`{localappdata}\Programs\SemanticCamera`；也可以改选其他目录，选到
+`Program Files` 这类受保护位置时会以管理员身份重新安装，装完照常可用。
 不装服务、不开机自启。
 
 > ⚠️ 安装包**未签名**，Windows 会提示未知发布者；当前使用安装器的**测试身份**构建。
@@ -83,14 +84,28 @@ python scripts/fetch_models.py --model rtmdet-n-person      # 下载并按冻结
 要构建随包内置模型的发行包，必须有 `packaging/MODEL-PROVENANCE.json`（名称/版本/
 URL/许可/SHA-256/来源缺一不可），否则 `build_win11.py --with-model` 直接拒绝构建。
 
-可选的理解模型**不随包分发**，需自备并遵守上游许可：InternVL3.5（Apache-2.0）、
-RelateAnything（AGPL-3.0 及其模型条款）。路径必须显式配置，程序不内置默认路径。
+可选的理解模型**不随包分发**，需自备并遵守上游许可。本地理解走的是通用
+Hugging Face transformers 通道（`AutoProcessor` + `generate`），**不绑定某个
+模型族**：千问视觉模型（Qwen-VL / Qwen2.5-VL / Qwen3-VL）、InternVL、MiniCPM-V
+等标准接口模型都能接，换模型通常不需要改代码。
+
+路径必须显式配置，程序不内置默认路径。本地推理不出网。
 
 ```bash
 python scripts/model.py list                 # 有哪些、装没装、许可、缺哪个依赖
-python scripts/model.py setup internvl-1b    # 下载 → 写配置 → 真跑一次推理
+python scripts/model.py setup internvl-1b    # 清单内模型：下载 → 写配置 → 真跑一次推理
 python scripts/model.py doctor               # 体检当前配置并真跑一次
 ```
+
+清单之外的模型（例如自己下载的千问视觉模型）不走 `pull`：把目录填进工作台模型面板
+即可，见下一段。
+
+本地模型的接入顺序：把千问视觉模型（或其它标准接口模型）下载到本机，在工作台
+**设置**页的模型面板里填入目录并选中，会自动登记为可选模型。`scripts/model.py`
+是同一套能力在命令行里的入口，适合批量或自动化场景。
+
+本机实测参考：本地视觉模型在 CPU 上约 2.8 秒/帧，分辨率不影响耗时，并行无收益；
+云端视觉模型约 5 秒/帧。选本地还是云端，看你要不要外发画面。
 
 检测器精度（单段真实夜间画面 1259 帧，阈值 0.30）：**有人帧漏检 11%、空场景误报
 2.9%**，CPU 上约 96–105 fps。人贴画面边缘、躺倒跪伏容易漏检——**不具备跌倒检测能力**。
@@ -109,7 +124,7 @@ python -m scam.win11
 ssh -L 8600:127.0.0.1:8600 <主机>
 
 # 3. 验收与测量
-python scripts/measure_report.py --db %LOCALAPPDATA%/semantic-camera/storage/scam.db
+python scripts/measure_report.py --db %LOCALAPPDATA%/semantic-camera/storage/events-v3.db
 python scripts/pkg_soak.py --exe build/staging/语义摄像头.exe   # 发行包独立运行验收
 ```
 
@@ -142,20 +157,27 @@ flowchart LR
 ## 📁 仓库结构
 
 ```
-scam/                      领域核心（纯 Python，v0.1.0 共 148 个模块）
-  gate.py                  T0 帧差门控
+scam/                      领域核心（纯 Python，141 个模块）
+  gate.py                  T0 帧差门控（含轨迹判据）
+  motion_verdict.py        门控拿不准时由理解模型判"值不值得记"
   rtmdet_detector.py       T1 RTMDet 检测适配
-  monitor.py               单相机值守主循环（门控→检测→裁决→告警）
+  convergence_factory.py   运行时装配（L1—L4 统一在这里接线）
+  win11_convergence.py     值守运行时（相机、事件、理解、推送）
   verdict.py, zones.py     网格裁决与区域
   db.py                    SQLite schema（四层事件真值）
   event_store.py           事件库（迁移钉版、幂等、生命周期）
   event_projector.py       观察 → 事件事实投影
   evidence.py              证据资产（哈希、引用、围栏）
-  server.py                工作台 HTTP（API + 内嵌界面）
+  server.py, server_routes.py, server_state.py   工作台 HTTP（API + 内嵌界面）
   ui/                      工作台前端（原生 JS，无构建链）
   recorder.py              分段录像（默认关闭）
-  understanding_worker.py  理解 worker（L2/L3 编排）
-  slow_core.py, slow_path.py  慢系统核心与 L1/L2 抽象
+  understanding_worker.py  理解 worker（逐段描述、时间线、L4 汇总）
+  understanding_layers.py  L3/L4 分层编排与事件内增量理解
+  l3_narrative.py          L4 叙事（按整条时间线汇总）
+  hf_vlm.py                通用 transformers 视觉模型通道（不限模型族）
+  local_openai_l3.py       本机 OpenAI 兼容端点（Ollama / llama.cpp）
+  l2_unlimited_svg.py      L2 视觉结构增强（MIT）
+  slow_path.py             慢系统抽象
   win11*.py                Windows 交付链：入口、收敛运行时、桌面壳桥、
                            首次设置、L2/L3/L4、验收
 desktop/win11/             WebView2 桌面壳（C#，自包含发布）
@@ -203,9 +225,13 @@ docs/                      Windows 使用说明、logo
   变化观察的上游（本项目唯一上游：VUS）。
 - [RTMDet](https://github.com/open-mmlab/mmdetection)——目标检测。权重按各自许可单独分发，
   路径由使用者显式配置。
-- [InternVL3.5](https://huggingface.co/OpenGVLab/InternVL3_5-1B-Instruct)（Apache-2.0）/
-  [RelateAnything](https://huggingface.co/maelic/relsgg-vits16plus)（AGPL-3.0 及其模型条款）——
-  可选理解模型，不随包分发。
+- [Transformers](https://github.com/huggingface/transformers)（Apache-2.0）——本地视觉模型
+  的通用接入层：`AutoProcessor` + `generate`，可接千问视觉模型（Qwen-VL 系列）、
+  InternVL、MiniCPM-V 等标准接口模型，不绑定单一模型族。权重不随包分发，
+  各自遵守上游许可。
+- [Unlimited-SVG](https://github.com/PaddlePaddle/PaddleMIX)（MIT）——L2 视觉结构增强。
+- [RelateAnything / relsgg](https://huggingface.co/maelic/relsgg-vits16plus)（AGPL-3.0 及其
+  模型条款）——可选的 L2 关系后端，不随包分发。
 - [OpenCV](https://opencv.org/)（Apache-2.0）、[onnxruntime](https://github.com/microsoft/onnxruntime)（MIT）、
   [SQLite](https://sqlite.org/)（Public Domain）、[Inno Setup](https://jrsoftware.org/isinfo.php)。
 

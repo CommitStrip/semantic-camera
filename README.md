@@ -6,7 +6,7 @@ English · [简体中文](README-CN.md) · [Windows User Guide (Chinese)](docs/w
 
 [![CI](https://github.com/CommitStrip/semantic-camera/actions/workflows/ci.yml/badge.svg)](https://github.com/CommitStrip/semantic-camera/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-0.1.0-blue)](https://github.com/CommitStrip/semantic-camera/releases)
+[![Version](https://img.shields.io/badge/version-0.2.0-blue)](https://github.com/CommitStrip/semantic-camera/releases)
 [![Tests](https://img.shields.io/badge/tests-4400%2B%20passed-brightgreen)](https://github.com/CommitStrip/semantic-camera/actions)
 
 **Turn what happens on camera into facts · 把摄像头画面里的"发生了什么"记成事实**
@@ -35,10 +35,11 @@ The design rule is **events are facts; model output is a supplement**: the fast 
 
 ### Desktop installer (end users)
 
-Download `SemanticCamera-Test-Setup-0.1.0.exe` from
+Download `SemanticCamera-Setup-0.2.0.exe` from
 [Releases](https://github.com/CommitStrip/semantic-camera/releases) and run it.
-It installs per user into `{localappdata}\Programs\SemanticCamera` — no UAC, no
-Program Files, no service, no autostart.
+It installs per user into `{localappdata}\Programs\SemanticCamera` by default; any
+directory works, and choosing a protected location such as `Program Files` reinstalls
+itself elevated so the app still runs. No service, no autostart.
 
 > ⚠️ The installer is **unsigned** (Windows will warn about an unknown publisher) and is
 > currently built with the installer's **Test** identity.
@@ -88,14 +89,33 @@ version, url, license, sha256, source); `build_win11.py --with-model` refuses to
 without it.
 
 Optional understanding models are **not distributed**; you supply them and are bound by
-their upstream licenses — InternVL3.5 (Apache-2.0) and RelateAnything (AGPL-3.0 plus its
-model terms). Paths are configured explicitly; there is no built-in default.
+their upstream licenses. Local understanding runs through a generic Hugging Face
+transformers channel (`AutoProcessor` + `generate`) that is **not tied to one model
+family**: Qwen-VL series (Qwen-VL / Qwen2.5-VL / Qwen3-VL), InternVL, MiniCPM-V and other
+standard-interface models all plug in, and switching models usually needs no code change.
+
+Paths are configured explicitly; there is no built-in default. Local inference never
+leaves the machine.
 
 ```bash
 python scripts/model.py list                 # what exists, what is installed, license, missing deps
-python scripts/model.py setup internvl-1b    # download -> write config -> run one real inference
+python scripts/model.py setup internvl-1b    # catalog model: download -> write config -> run one inference
 python scripts/model.py doctor               # check the current configuration and run one inference
 ```
+
+Models outside the catalog (for example a Qwen vision model you downloaded yourself) do
+not go through `pull`: point the workbench model panel at the directory instead, as
+described next.
+
+To wire up a local model: download a Qwen vision model (or any other standard-interface
+model) to this machine, then point the model panel on the workbench **Settings** page at
+its directory and select it — it is registered as an available model. `scripts/model.py`
+exposes the same capability on the command line for batch or automated use.
+
+Measured on this machine: a local vision model runs about 2.8 s/frame on CPU,
+resolution does not change the cost, and parallelism gives no gain; a cloud vision
+model runs about 5 s/frame. Local versus cloud is a choice about whether frames
+may leave the machine.
 
 Detector accuracy on one night clip (1259 frames, threshold 0.30): **11% missed on
 frames containing a person, 2.9% false positives on the empty scene**, ~96–105 fps on
@@ -115,7 +135,7 @@ python -m scam.win11
 ssh -L 8600:127.0.0.1:8600 <host>
 
 # 3. Acceptance and measurement
-python scripts/measure_report.py --db %LOCALAPPDATA%/semantic-camera/storage/scam.db
+python scripts/measure_report.py --db %LOCALAPPDATA%/semantic-camera/storage/events-v3.db
 python scripts/pkg_soak.py --exe build/staging/语义摄像头.exe   # packaged-binary soak
 ```
 
@@ -148,20 +168,27 @@ flowchart LR
 ## 📁 Repository Layout
 
 ```
-scam/                      domain core (pure Python, 148 modules in v0.1.0)
-  gate.py                  T0 frame-difference gating
+scam/                      domain core (pure Python, 141 modules)
+  gate.py                  T0 frame-difference gating (with trajectory criterion)
+  motion_verdict.py        model verdict when the gate cannot decide if motion matters
   rtmdet_detector.py       T1 RTMDet detection adapter
-  monitor.py               per-camera monitoring loop (gate→detect→verdict→alarm)
+  convergence_factory.py   runtime wiring for all layers
+  win11_convergence.py     watch runtime (cameras, events, understanding, push)
   verdict.py, zones.py     grid verdict and zones
   db.py                    SQLite schema (four-layer event truth)
   event_store.py           event store (migration pinning, idempotency, lifecycle)
   event_projector.py       observations -> event facts projection
   evidence.py              evidence assets (hash, refs, path fence)
-  server.py                workbench HTTP (API + embedded UI)
+  server.py, server_routes.py, server_state.py   workbench HTTP (API + embedded UI)
   ui/                      workbench frontend (plain JS, no build chain)
   recorder.py              segmented recording (off by default)
-  understanding_worker.py  understanding worker (L2/L3 orchestration)
-  slow_core.py, slow_path.py  slow-system core and L1/L2 abstractions
+  understanding_worker.py  understanding worker (segment descriptions, timeline, L4)
+  understanding_layers.py  layered L3/L4 orchestration and in-event incremental reading
+  l3_narrative.py          L4 narrative over the whole timeline
+  hf_vlm.py                generic transformers vision channel (any model family)
+  local_openai_l3.py       local OpenAI-compatible endpoint (Ollama / llama.cpp)
+  l2_unlimited_svg.py      L2 visual-structure enhancement (MIT)
+  slow_path.py             slow-system abstraction
   win11*.py                Windows delivery chain: entry, convergence runtime,
                            desktop bridge, first-use setup, L2/L3/L4, acceptance
 desktop/win11/             WebView2 desktop shell (C#, self-contained publish)
@@ -224,9 +251,14 @@ docs/                      Windows user guide, logo
   the upstream for change observations (the project's only upstream).
 - [RTMDet](https://github.com/open-mmlab/mmdetection) — object detection. Weights are
   distributed separately under their own terms; the path is set explicitly.
-- [InternVL3.5](https://huggingface.co/OpenGVLab/InternVL3_5-1B-Instruct) (Apache-2.0) /
-  [RelateAnything](https://huggingface.co/maelic/relsgg-vits16plus) (AGPL-3.0 plus model
-  terms) — optional understanding models, not distributed.
+- [Transformers](https://github.com/huggingface/transformers) (Apache-2.0) — the generic
+  local vision-model layer: `AutoProcessor` + `generate`, so Qwen-VL series, InternVL,
+  MiniCPM-V and other standard-interface models plug in without locking to one family.
+  Weights are not distributed and follow their own upstream terms.
+- [Unlimited-SVG](https://github.com/PaddlePaddle/PaddleMIX) (MIT) — L2 visual-structure
+  enhancement.
+- [RelateAnything / relsgg](https://huggingface.co/maelic/relsgg-vits16plus) (AGPL-3.0 plus
+  model terms) — optional L2 relation backend, not distributed.
 - [OpenCV](https://opencv.org/) (Apache-2.0),
   [onnxruntime](https://github.com/microsoft/onnxruntime) (MIT),
   [SQLite](https://sqlite.org/) (Public Domain),

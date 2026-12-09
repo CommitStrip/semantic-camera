@@ -1,4 +1,4 @@
-# 发布说明 / RELEASE NOTES · v0.1.0-beta
+# 发布说明 / RELEASE NOTES · v0.2.0
 
 > 开发版说明。本版本**未签名**，当前包使用安装器的**测试身份**，不代表正式发布验收。
 >
@@ -9,7 +9,7 @@
 
 | 项目 | 内容 |
 |---|---|
-| 版本 | 0.1.0（`pyproject.toml` 的 `[project].version`） |
+| 版本 | 0.2.0（`pyproject.toml` 的 `[project].version`） |
 | 性质 | 开发版，不是正式发布 |
 | 代码签名 | **无**。Windows 会提示未知发布者 |
 | 安装器身份 | 脚本含 `Default`（正式）与 `Test`（隔离测试）两套 AppId；**当前包用 Test 身份** |
@@ -40,7 +40,9 @@
   然后在工作台**模型管理**面板选用。
 - **理解能力出厂关闭**：L3 语义描述（`l3.enabled`）、增量理解
   （`l3.incremental`）、L2 关系增强都是可选项，默认不启用；
-- **理解模型不随包**：InternVL3.5、RelateAnything 需自备并遵守其上游许可；
+- **理解模型不随包**：本地理解走通用 transformers 通道，千问视觉模型（Qwen-VL 系列）、
+  InternVL、MiniCPM-V 等标准接口模型都能接，需自备并遵守各自上游许可；
+  L2 关系后端（RelateAnything / relsgg）同属可选项；
 - **不装服务、不开机自启、不开放远程访问**；
 - **不含代码签名**；
 - **不含 .NET 8 Desktop Runtime 与 WebView2 Runtime**：桌面壳需要这两者，安装器只
