@@ -51,14 +51,33 @@ def test_no_recorders_without_storage_root(capsys):
     assert "未配置存储目录" in capsys.readouterr().out
 
 
-def test_recorders_only_for_rtsp_cameras(tmp_path, capsys):
+def test_recorders_cover_all_recordable_source_kinds(tmp_path, capsys):
+    """三种来源都能录：网络流、本机视频文件、本机摄像头。
+
+    以前只放行 rtsp，用户打开录像开关后，用本机摄像头的场景会被静默跳过——
+    界面上开关是开的、回放里却什么都没有。开关是用户的意图，只要相机能出画面
+    就该留下录像，不该因为来源不是网络流而被悄悄跳过。
+    """
     from scam.win11_convergence import _build_recorders
     venue = {"recording": {"enabled": True, "storage_root": str(tmp_path)}}
     cameras = [_cam(record_enabled=True),
-               _cam(id="filecam", record_enabled=True, source_kind="file")]
+               _cam(id="filecam", record_enabled=True, source_kind="file"),
+               _cam(id="camdev", record_enabled=True, source_kind="camera",
+                    source="0")]
     recorders = _build_recorders(venue, cameras)
-    assert [r.camera_id for r in recorders] == ["cam1"]
-    assert "不是直播源" in capsys.readouterr().out
+    assert [r.camera_id for r in recorders] == ["cam1", "filecam", "camdev"]
+    # 各自带上来源形态，ffmpeg 输入写法据此选择
+    assert [r.source_kind for r in recorders] == ["rtsp", "file", "camera"]
+    assert "不支持录像" not in capsys.readouterr().out
+
+
+def test_unknown_source_kind_is_skipped_and_reported(tmp_path, capsys):
+    """认不出的来源要跳过并说清，不能假装录上了。"""
+    from scam.win11_convergence import _build_recorders
+    venue = {"recording": {"enabled": True, "storage_root": str(tmp_path)}}
+    cameras = [_cam(id="weird", record_enabled=True, source_kind="smoke-signal")]
+    assert _build_recorders(venue, cameras) == []
+    assert "不支持录像" in capsys.readouterr().out
 
 
 def test_no_recorders_when_no_camera_asks(tmp_path, capsys):

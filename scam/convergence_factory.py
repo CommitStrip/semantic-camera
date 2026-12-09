@@ -265,6 +265,11 @@ def _event_retention(venue, cameras):
             for camera in cameras}
 
 
+#: 能录像的来源类型。file 与 camera 同样支持——用户打开录像开关后，
+#: 只要这台相机能出画面，就该留下录像，不该因为来源不是网络流而静默跳过。
+_RECORDABLE_KINDS = ("rtsp", "file", "camera")
+
+
 def _recording_root(venue, data_dir=None):
     cfg = venue.get("recording") or {}
     root = cfg.get("storage_root") or cfg.get("segments_root")
@@ -272,7 +277,15 @@ def _recording_root(venue, data_dir=None):
         return None
     root = str(root)
     if not os.path.isabs(root):
-        root = os.path.join(data_dir or os.getcwd(), root)
+        base = data_dir or os.getcwd()
+        # 相对路径的基准是"数据根"（events 库所在目录）。默认值写的是
+        # storage/recordings，而基准目录本身已经叫 ...\storage，直接拼
+        # 会得到 ...\storage\storage\recordings。这里把与基准同名的
+        # 首段去掉：用户写 storage/recordings 或 recordings 都落在同一处。
+        parts = [seg for seg in root.replace("\\", "/").split("/") if seg]
+        if parts and parts[0].casefold() == os.path.basename(base).casefold():
+            parts = parts[1:]
+        root = os.path.join(base, *parts) if parts else base
     return os.path.normpath(root)
 
 
@@ -298,9 +311,13 @@ def _build_recorders(venue, cameras, *, data_dir=None):
         source = camera.get("source")
         if not source:
             continue
-        if str(camera.get("source_kind") or "rtsp") != "rtsp":
-            print("[convergence] 相机 %s 不是直播源，跳过分段录像"
-                  % (camera.get("id"),))
+        kind = str(camera.get("source_kind") or "rtsp")
+        # 三种来源都能录：网络流与视频文件走流拷贝，本机摄像头走设备编码。
+        # 以前只放行 rtsp，于是"本机摄像头 + 打开录像"会被静默跳过，
+        # 用户看到的是开关已开、回放却是空的。
+        if kind not in _RECORDABLE_KINDS:
+            print("[convergence] 相机 %s 的来源类型 %s 不支持录像，跳过"
+                  % (camera.get("id"), kind))
             continue
         params = _recording_params(venue, camera)
         recorders.append(SegmentRecorder(
@@ -308,7 +325,7 @@ def _build_recorders(venue, cameras, *, data_dir=None):
             segment_seconds=params["segment_seconds"],
             retention_days=params["retention_days"],
             cap_gb=params["cap_gb"],
-            fragmented=True))
+            fragmented=True, source_kind=kind))
     if not recorders:
         print("[convergence] 录像已启用但没有直播相机要求录像，分段录像未启动")
     return recorders

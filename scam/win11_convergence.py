@@ -386,9 +386,11 @@ class ConvergenceRuntime:
             try:
                 recorder.start()
             except Exception as exc:  # noqa: BLE001
+                # 带上异常原文：只打类型名（RuntimeError）对现场毫无帮助，
+                # 用户与维护者都看不出到底是缺 ffmpeg、磁盘满，还是设备被占用。
+                detail = str(exc).strip() or type(exc).__name__
                 print("[convergence] 分段录像未启动（%s）：%s"
-                      % (getattr(recorder, "camera_id", "?"),
-                         type(exc).__name__))
+                      % (getattr(recorder, "camera_id", "?"), detail))
         self.understanding.start()
         storage_thread = threading.Thread(
             target=self._storage_usage.run, args=(self.stop_event,),
