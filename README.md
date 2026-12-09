@@ -6,7 +6,7 @@ English · [简体中文](README-CN.md) · [Windows User Guide (Chinese)](docs/w
 
 [![CI](https://github.com/CommitStrip/semantic-camera/actions/workflows/ci.yml/badge.svg)](https://github.com/CommitStrip/semantic-camera/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-0.2.0-blue)](https://github.com/CommitStrip/semantic-camera/releases)
+[![Version](https://img.shields.io/badge/version-0.2.1-blue)](https://github.com/CommitStrip/semantic-camera/releases)
 [![Tests](https://img.shields.io/badge/tests-4400%2B%20passed-brightgreen)](https://github.com/CommitStrip/semantic-camera/actions)
 
 **Turn what happens on camera into facts · 把摄像头画面里的"发生了什么"记成事实**
@@ -35,7 +35,7 @@ The design rule is **events are facts; model output is a supplement**: the fast 
 
 ### Desktop installer (end users)
 
-Download `SemanticCamera-Setup-0.2.0.exe` from
+Download `SemanticCamera-Setup-0.2.1.exe` from
 [Releases](https://github.com/CommitStrip/semantic-camera/releases) and run it.
 It installs per user into `{localappdata}\Programs\SemanticCamera` by default; any
 directory works, and choosing a protected location such as `Program Files` reinstalls

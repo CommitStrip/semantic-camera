@@ -6,7 +6,7 @@
 
 [![CI](https://github.com/CommitStrip/semantic-camera/actions/workflows/ci.yml/badge.svg)](https://github.com/CommitStrip/semantic-camera/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-0.2.0-blue)](https://github.com/CommitStrip/semantic-camera/releases)
+[![Version](https://img.shields.io/badge/version-0.2.1-blue)](https://github.com/CommitStrip/semantic-camera/releases)
 [![Tests](https://img.shields.io/badge/tests-4400%2B%20passed-brightgreen)](https://github.com/CommitStrip/semantic-camera/actions)
 
 **把摄像头画面里的"发生了什么"记成事实 · Turn what happens on camera into facts**
@@ -36,7 +36,7 @@
 ### 桌面安装包（普通用户）
 
 从 [Releases](https://github.com/CommitStrip/semantic-camera/releases) 下载
-`SemanticCamera-Setup-0.2.0.exe`，双击安装。默认安装到
+`SemanticCamera-Setup-0.2.1.exe`，双击安装。默认安装到
 `{localappdata}\Programs\SemanticCamera`；也可以改选其他目录，选到
 `Program Files` 这类受保护位置时会以管理员身份重新安装，装完照常可用。
 不装服务、不开机自启。

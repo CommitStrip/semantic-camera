@@ -1,4 +1,4 @@
-# 发布说明 / RELEASE NOTES · v0.2.0
+# 发布说明 / RELEASE NOTES · v0.2.1
 
 > 开发版说明。本版本**未签名**，当前包使用安装器的**测试身份**，不代表正式发布验收。
 >
@@ -9,7 +9,7 @@
 
 | 项目 | 内容 |
 |---|---|
-| 版本 | 0.2.0（`pyproject.toml` 的 `[project].version`） |
+| 版本 | 0.2.1（`pyproject.toml` 的 `[project].version`） |
 | 性质 | 开发版，不是正式发布 |
 | 代码签名 | **无**。Windows 会提示未知发布者 |
 | 安装器身份 | 脚本含 `Default`（正式）与 `Test`（隔离测试）两套 AppId；**当前包用 Test 身份** |
