@@ -97,16 +97,6 @@ def test_convergence_closure_excludes_legacy_schedulers():
         "收敛链又依赖回旧调度了：%s" % (offenders,))
 
 
-def test_legacy_modules_still_exist_for_legacy_runtime():
-    """旧调度模块**必须保留**：`--legacy` 运行时仍在用。"""
-    nvr = SCAM / "nvr.py"
-    assert nvr.is_file()
-    text = nvr.read_text(encoding="utf-8", errors="ignore")
-    assert "win11_l2_runtime" in text, (
-        "若 --legacy 运行时已不再使用旧调度，才可以考虑移除；"
-        "当前仍在使用，删除会打断 --legacy 入口")
-
-
 def test_win11_entry_does_not_import_legacy():
     """Win11 收敛入口自身不得出现旧模块引用。"""
     entry = SCAM / "win11_convergence.py"

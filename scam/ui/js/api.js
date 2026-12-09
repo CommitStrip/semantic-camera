@@ -92,6 +92,8 @@ export const api = {
     request('/api/setup/open-folder', {
       method: 'POST', body: {}, headers: setupHeaders(),
     }),
+  setupLocalEngines: () =>
+    request('/api/setup/local-engines', { headers: setupHeaders() }),
 
   // ---- 就绪与运行状态 ----
   ready: () => request('/api/ready'),
@@ -202,11 +204,7 @@ export const api = {
 
   openDataDir: () => request('/api/ui/open-data-dir', { method: 'POST', body: {} }),
 
-  legacyReview: () => request('/api/review'),
-
-  legacyPatterns: () => request('/api/patterns'),
-
-  legacyEvents: () => request('/api/events'),
+  // 旧版数据接口已从界面移除（产品从未上线过旧版）。
 
   // ---- 设置 / 规则（写操作） ----
   settings: () => request('/api/ui/settings'),
@@ -238,6 +236,12 @@ export const api = {
   testCamera: (body, options) =>
     request('/api/ui/cameras/test', { method: 'POST', body,
       signal: options && options.signal }),
+  localEngines: () => request('/api/local-engines'),
+  testNotify: () =>
+    request('/api/ui/notify/test', { method: 'POST', body: {} }),
+
+  restartService: () =>
+    request('/api/ui/restart', { method: 'POST', body: {} }),
 
   createCamera: (body) =>
     request('/api/ui/cameras/create', { method: 'POST', body }),

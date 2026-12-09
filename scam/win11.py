@@ -4,14 +4,12 @@ import os
 import sys
 
 from .editions import WIN11_WORKSTATION, platform_error
-from .nvr import main as legacy_runtime
 from .win11_convergence import main as convergence_runtime
 from .win11_launcher import (HostArgsNotAllowed, HostNotAllowed,
                              bundled_model_path, extract_host_args)
 from .win11_setup import run_first_use_setup
 
-#: 产品默认运行面 = 收敛主链。保留模块级别名，使旧入口契约（测试/桌面壳
-#: 注入 run_runtime）继续有效；--legacy 显式走旧运行时。
+#: 产品默认运行面 = 收敛主链。保留模块级别名供桌面壳及测试注入。
 run_runtime = convergence_runtime
 
 
@@ -232,16 +230,9 @@ def main(argv=None):
             # 用户取消或向导异常：保持既有退出码契约（1），异常只留固定错误码
             print("[Win11] 未完成摄像头配置，值守未启动")
             return 1
-    # 默认产品入口 = 收敛主链（统一 Observation/Event + 新事件库）。
-    # 旧运行时仅保留 --legacy 显式对照，不再是产品路径。
     if "--legacy" in args:
-        return legacy_runtime(args, edition=WIN11_WORKSTATION.key)
-    # 产品默认运行面为收敛链，但入口契约仍传 edition：桌面壳/测试注入的
-    # 运行面需要它来断言产品身份。
-    #
-    # 第 36 轮：是否接受 edition 必须在**调用前**判断。
-    # 旧写法捕获 TypeError 后重调一次——如果 TypeError 是运行时内部中途抛的，
-    # 已经执行过的启动步骤会被重复执行一遍，且原始故障被误当成"签名不兼容"。
+        print("[Win11] 旧版运行链已移除，请直接使用默认 Win11 收敛入口。")
+        return 2
     return _run_runtime_once(run_runtime, args, edition=WIN11_WORKSTATION.key)
 
 

@@ -34,6 +34,8 @@
 #define UserDataDirNameTest "semantic-camera-c292-test"
 #define DefaultDirNameDefault "{localappdata}\Programs\SemanticCamera"
 #define DefaultDirNameTest "{localappdata}\Programs\SemanticCamera-C292-Test"
+#define AllUsersDirNameDefault "{commonpf}\SemanticCamera"
+#define AllUsersDirNameTest "{commonpf}\SemanticCamera-C292-Test"
 #define OutputBaseFilenameDefault "SemanticCamera-Setup"
 #define OutputBaseFilenameTest "SemanticCamera-Test-Setup"
 ; ---- 壳的发布形态（路线 A：自包含，不依赖目标机 .NET）----
@@ -83,6 +85,7 @@
   #define AppName AppNameTest
   #define UserDataDirName UserDataDirNameTest
   #define SelectedDefaultDirName DefaultDirNameTest
+  #define SelectedAllUsersDirName AllUsersDirNameTest
   #define SelectedOutputBaseFilename OutputBaseFilenameTest
 #else
   #define SelectedAppIdEscaped AppIdDefault
@@ -90,6 +93,7 @@
   #define AppName AppNameDefault
   #define UserDataDirName UserDataDirNameDefault
   #define SelectedDefaultDirName DefaultDirNameDefault
+  #define SelectedAllUsersDirName AllUsersDirNameDefault
   #define SelectedOutputBaseFilename OutputBaseFilenameDefault
 #endif
 
@@ -163,10 +167,21 @@ AppId={#SelectedAppIdEscaped}
 AppName={#SelectedAppName}
 AppVersion={#AppVersion}
 AppPublisher={#AppPublisher}
-; 当前用户安装：不写 Program Files，不请求 UAC 提升
+; 当前用户安装：默认不写 Program Files、不请求 UAC；允许交互式选择为所有用户安装
 PrivilegesRequired=lowest
+PrivilegesRequiredOverridesAllowed=dialog commandline
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+WizardStyle=modern
 SetupIconFile={#AppIconFile}
 DefaultDirName={#SelectedDefaultDirName}
+AppendDefaultDirName=yes
+AlwaysShowDirOnReadyPage=yes
+; 标准 Windows PE 版本信息
+VersionInfoVersion={#AppVersion}.0
+VersionInfoProductName={#AppName}
+VersionInfoCompany={#AppPublisher}
+VersionInfoDescription={#AppName} 安装程序
 ; 卸载登记：名称/版本/图标由上述字段自动写入 Windows"已安装的应用"
 UninstallDisplayName={#AppName}
 UninstallDisplayIcon={app}\{#AppExeName}
@@ -177,7 +192,9 @@ ShowLanguageDialog=no
 OutputDir={#AppSource}\..
 OutputBaseFilename={#SelectedOutputBaseFilename}-{#AppVersion}
 ; 不创建桌面快捷方式（由 [Tasks] 可选项控制）
-DisableDirPage=yes
+; 允许用户自选安装目录：此前 DisableDirPage=yes 把目录页关掉，
+; 装到哪由 {localappdata}\Programs\... 决定，用户无法改。
+DisableDirPage=no
 DisableProgramGroupPage=yes
 ; 用户数据目录 {localappdata}\semantic-camera 不在安装/卸载范围内
 ; （无 [InstallDelete] / [UninstallDelete] 条目涉及用户数据）
@@ -206,9 +223,9 @@ Source: "{#BundledWebView2}"; DestDir: "{tmp}"; DestName: "MicrosoftEdgeWebview2
 #endif
 
 [Icons]
-; 开始菜单"语义摄像头"→用户桌面 EXE（非浏览器/BAT）
+; 开始菜单"语义摄像头"→用户桌面 EXE（非浏览器/BAT）；绑定 AppUserModelID 以对齐 Toast 与任务栏分组
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExeName}"; \
-  IconFilename: "{app}\{#AppIconName}"
+  IconFilename: "{app}\{#AppIconName}"; AppUserModelID: "SemanticCamera"
 ; 卸载入口（开始菜单）
 Name: "{autoprograms}\{#AppName}\{cm:UninstallProgram,{#AppName}}"; \
   Filename: "{uninstallexe}"
@@ -411,6 +428,104 @@ begin
     OfferOfficialDownload('获取 .NET 8 Desktop Runtime（官方页面）',
       Net8DownloadUrl);
   Result := True;
+end;
+
+// ---- 目录权限：选到受保护目录时直接提权重装 -------------------------
+//
+// 默认安装是"仅当前用户"（PrivilegesRequired=lowest），装到用户目录下
+// 不需要任何提权。但用户可以把目录改到 Program Files 这类系统位置——
+// 那里普通用户写不进去。此前的做法是弹一句"请换个目录"把用户挡回去；
+// 可用户之所以选它，就是想把程序装到标准位置。正确回应是提权，
+// 而不是让他改主意，所以这里直接以管理员身份重跑安装。
+
+function RelaunchAsAdminWithDir(const dir: String): Boolean;
+var
+  ok: Boolean;
+  err: Integer;
+begin
+  // 用安装器自身重新拉起，runas 动词触发 UAC；/DIR 带上当前选择，
+  // 用户不必再选一次目录。不等提权实例结束（它会接管整个安装）。
+  ok := Exec(ExpandConstant('{srcexe}'),
+    '/DIR="' + RemoveBackslashUnlessRoot(dir) + '"',
+    '', SW_SHOWNORMAL, ewNoWait, err);
+  Result := ok;
+end;
+
+
+function NormalizeDirPath(const path: String): String;
+begin
+  Result := Lowercase(RemoveBackslashUnlessRoot(Trim(path)));
+end;
+
+function IsSameOrUnderDir(const candidate, parentDir: String): Boolean;
+var
+  c, p: String;
+begin
+  c := NormalizeDirPath(candidate);
+  p := NormalizeDirPath(parentDir);
+  Result := (c <> '') and (p <> '') and
+    ((c = p) or (Copy(c, 1, Length(p) + 1) = p + '\'));
+end;
+
+procedure InitializeWizard();
+begin
+  // 当用户在权限对话框选择"为所有用户安装"时，默认安装目录切换到原生 64 位 Program Files。
+  if IsAdminInstallMode and
+     (NormalizeDirPath(WizardForm.DirEdit.Text) =
+      NormalizeDirPath(ExpandConstant('{#SelectedDefaultDirName}'))) then
+  begin
+    WizardForm.DirEdit.Text := ExpandConstant('{#SelectedAllUsersDirName}');
+  end;
+end;
+
+function NextButtonClick(CurPageID: Integer): Boolean;
+var
+  selectedDir: String;
+begin
+  Result := True;
+  if CurPageID = wpSelectDir then
+  begin
+    selectedDir := WizardDirValue;
+    // 禁止把程序装进用户数据目录，确保程序与配置/录像数据严格分离
+    if IsSameOrUnderDir(selectedDir, ExpandConstant('{localappdata}\{#UserDataDirName}')) then
+    begin
+      MsgBox('请选择单独的程序安装目录，不要安装在用户数据目录（' +
+        ExpandConstant('{localappdata}\{#UserDataDirName}') + '）内，以免程序与配置、事件库混杂。',
+        mbError, MB_OK);
+      Result := False;
+      Exit;
+    end;
+    // 受保护系统目录（Program Files / Windows）：**不在原地报错，而是提权重建**。
+    //
+    // 这些位置普通用户写不进去。此前的做法是弹一句"请换个目录"就把用户挡回去；
+    // 但用户之所以选 Program Files，就是想把程序装到标准位置——正确回应是
+    // 按他的选择以管理员身份重跑安装，而不是让他改主意。
+    // 提权实例用同一命令行 + /DIR 带上当前选择，用户不必再选一次。
+    if (not IsAdminInstallMode) and
+       (IsSameOrUnderDir(selectedDir, ExpandConstant('{commonpf}')) or
+        IsSameOrUnderDir(selectedDir, ExpandConstant('{commonpf32}')) or
+        IsSameOrUnderDir(selectedDir, ExpandConstant('{win}'))) then
+    begin
+      if IsSilentInstall() then
+      begin
+        // 静默安装无人可点，直接以当前权限继续（调用方已选定目录）。
+        Result := True;
+        Exit;
+      end;
+      if RelaunchAsAdminWithDir(selectedDir) then
+      begin
+        Result := False;   // 提权实例已接管，本实例退出
+        Exit;
+      end;
+      // 提权未成功（用户拒绝 UAC 或环境不允许）：如实说明并让用户决定
+      MsgBox('该目录需要管理员权限，但以管理员身份重新启动未成功。' + #13#10 + #13#10 +
+        '请右键安装程序选择「以管理员身份运行」，或改选个人可写目录' + #13#10 +
+        '（如默认目录或 D:\SemanticCamera）。',
+        mbError, MB_OK);
+      Result := False;
+      Exit;
+    end;
+  end;
 end;
 
 // ---- C161 礼貌卸载（不强杀） ----

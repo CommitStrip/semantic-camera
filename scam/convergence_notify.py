@@ -92,13 +92,16 @@ class ConvergenceNotifier:
         self.stop_event = stop_event or threading.Event()
         self.interval_s = max(0.5, float(interval_s))
         self.push_policy = notify_cfg.get("push") or "auto"
+        self.desktop_enabled = bool(notify_cfg.get("desktop") is True)
+        self._desktop_since = time.time()
         self.mqtt = (MqttOutlet(notify_cfg["mqtt"])
                      if notify_cfg.get("mqtt") else None)
         self.webhook = (WebhookOutlet(notify_cfg["webhook"])
                         if notify_cfg.get("webhook") else None)
         self._thread = None
         self.counters = {"seen": 0, "mqtt_ok": 0, "mqtt_failed": 0,
-                         "webhook_ok": 0, "webhook_failed": 0, "dropped": 0}
+                         "webhook_ok": 0, "webhook_failed": 0,
+                         "desktop_ok": 0, "desktop_failed": 0, "dropped": 0}
         self.last_error = None
 
     def start(self):
@@ -250,11 +253,52 @@ class ConvergenceNotifier:
                     self.counters["dropped"] += 1
                     self.last_error = "delivery_failed:" + ",".join(failures)
         finally:
+            self._round_desktop(store)
             store.close()
+
+    def _round_desktop(self, store):
+        """原生 Win11 桌面通知轮询（按 notification_deliveries 去重，不重复弹窗）。"""
+        if not getattr(self, "desktop_enabled", False):
+            return
+        try:
+            from . import win11_toast
+            if not win11_toast.is_supported():
+                return
+            since = float(getattr(self, "_desktop_since", 0.0) or 0.0) - 5.0
+            rows = store.conn.execute(
+                "SELECT n.notification_id, n.event_id, n.kind, n.text,"
+                " n.created_at, e.camera_id FROM notifications n"
+                " JOIN events e ON e.event_id=n.event_id"
+                " WHERE n.created_at >= ?"
+                " AND COALESCE(CASE WHEN json_valid(n.payload)"
+                "  THEN json_extract(n.payload, '$.quiet') END, 0) = 0"
+                " AND NOT EXISTS (SELECT 1 FROM notification_deliveries d"
+                "  WHERE d.notification_id = n.notification_id"
+                "  AND d.outlet = 'desktop' AND d.state = 'sent')"
+                " ORDER BY n.created_at LIMIT ?",
+                (since, self.MAX_PER_ROUND)).fetchall()
+            for row in rows:
+                nid = row["notification_id"]
+                cam = row["camera_id"] or "摄像头"
+                body = (row["text"] or "画面发生新变化").strip()
+                res = win11_toast.send_toast(f"语义摄像头 · {cam}", body)
+                if res.get("ok"):
+                    self._record_delivery(store, nid, "desktop", "sent")
+                    self.counters["desktop_ok"] = (
+                        self.counters.get("desktop_ok", 0) + 1)
+                else:
+                    self._record_delivery(
+                        store, nid, "desktop", "failed", res.get("reason"))
+                    self.counters["desktop_failed"] = (
+                        self.counters.get("desktop_failed", 0) + 1)
+        except Exception as exc:  # noqa: BLE001
+            self.last_error = "desktop:" + type(exc).__name__
 
     def status(self):
         return {
-            "configured": self.mqtt is not None or self.webhook is not None,
+            "configured": (self.mqtt is not None or self.webhook is not None
+                           or bool(getattr(self, "desktop_enabled", False))),
+            "desktop": bool(getattr(self, "desktop_enabled", False)),
             "mqtt": self.mqtt.status() if self.mqtt is not None else None,
             "webhook": (self.webhook.status()
                         if self.webhook is not None else None),

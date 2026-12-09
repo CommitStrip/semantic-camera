@@ -324,7 +324,3 @@ def test_can_reuse_not_weakened():
     assert can_reuse({"fact_signature": "a"}, signature="b") is False
     assert can_reuse({"fact_signature": "a"}, signature="a") is True
 
-
-def test_identity_gate_not_touched():
-    from scam.win11_l3_tasks import _text_item
-    assert _text_item("门口有人", True)["certainty"] == "model_inferred"

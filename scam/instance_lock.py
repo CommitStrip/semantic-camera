@@ -14,6 +14,8 @@ class InstanceLock:
     def __init__(self, root):
         self.root = Path(root).resolve()
         self.handle = None
+        #: 上一次 acquire 失败的具体原因（供调用方如实报出，不是猜测）
+        self.error = None
 
     def acquire(self):
         from .platform import to_long_path
@@ -31,8 +33,13 @@ class InstanceLock:
             else:
                 import fcntl
                 fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
+        except OSError as exc:
+            # 锁拿不到时把**真实原因**带出去：只写"无法取得数据目录锁"
+            # 会把权限不足、磁盘只读、路径过长等完全不同的故障糊成一句，
+            # 现场只能靠猜。异常类型和 errno 足够定位方向，又不含路径与凭据。
             handle.close()
+            self.error = "%s:errno=%s" % (
+                type(exc).__name__, getattr(exc, "errno", "?"))
             return False
         self.handle = handle
         return True
@@ -155,6 +162,8 @@ def single_instance(fn):
         if not acquired:
             from .platform import safe_print
             safe_print('已有实例运行或无法取得数据目录锁：' + running_address(root))
+            if getattr(lock, 'error', None):
+                safe_print('原因：' + str(lock.error))
             safe_print('若没有其他实例，请检查数据目录是否可写以及当前用户的访问权限。')
             return 3
         token = _active.set(root)

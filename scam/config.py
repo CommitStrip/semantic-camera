@@ -236,6 +236,7 @@ def validate_venue(v):
     errs.extend(_validate_models(v))
     errs.extend(_validate_notify(v))
     errs.extend(_validate_events(v))
+    errs.extend(_validate_l2(v))
     # 第 63 轮：材料保留（磁盘侧有界）此前只被运行时读取，
     # 非法值会被静默忽略、界面上看不出上限从未生效。纳入校验。
     errs.extend(_validate_material_retention(v.get("material_retention")))
@@ -311,8 +312,8 @@ def validate_l3_config(value):
     # 通用视觉语言模型通道：本地理解用哪套装载器
     if "channel" in value:
         channel = value.get("channel")
-        if channel not in (None, "", "transformers", "hf-vlm", "ollama"):
-            errors.append("l3.channel 只能为 transformers/hf-vlm/ollama")
+        if channel not in (None, "", "transformers", "hf-vlm", "ollama", "local-api"):
+            errors.append("l3.channel 只能为 transformers/hf-vlm/ollama/local-api")
     # 精度：与 provider 侧同一组档位，选错当场拒绝而不是运行时才炸
     if "dtype" in value:
         dtype = value.get("dtype")
@@ -414,9 +415,36 @@ def validate_l3_config(value):
         errors.append("l3 不接受密钥字面值，请仅填写 key_env 环境变量名")
     if provider == "local":
         if value.get("enabled") is True:
-            path = value.get("model_path")
-            if not isinstance(path, str) or not path.strip() or len(path) > 4096:
-                errors.append("启用本地 L3 时必须填写 model_path")
+            ch = str(value.get("channel") or "transformers").strip().lower()
+            if ch in ("ollama", "local-api"):
+                base = value.get("base_url")
+                valid_base = False
+                try:
+                    ok = isinstance(base, str) and 0 < len(base) <= 2048
+                    ok = ok and not any(c.isspace() or ord(c) < 32 for c in base)
+                    parsed = urlsplit(base) if ok else None
+                    ok = ok and parsed.scheme in ("http", "https") and bool(parsed.hostname)
+                    ok = ok and not parsed.username and not parsed.password and "@" not in parsed.netloc
+                    ok = ok and "?" not in base and "#" not in base and "\\" not in base
+                    if ok:
+                        port = parsed.port
+                        ok = port is None or 1 <= port <= 65535
+                    if ok:
+                        from .models import validate_base
+                        validate_base(base, allow_local=True, allow_public=False)
+                        valid_base = True
+                except ValueError:
+                    valid_base = False
+                if not valid_base:
+                    errors.append("启用本地接口推理时，l3.base_url 必须为合法的本机或私网 HTTP(S) 地址")
+                model = value.get("model")
+                if (not isinstance(model, str) or not model.strip()
+                        or len(model) > 256 or any(ord(c) < 32 for c in model)):
+                    errors.append("启用本地接口推理时必须填写 l3.model 模型名")
+            else:
+                path = value.get("model_path")
+                if not isinstance(path, str) or not path.strip() or len(path) > 4096:
+                    errors.append("启用本地 L3 时必须填写 model_path")
         return errors
     if value.get("image_upload_consent") is not True:
         errors.append("使用云端理解前必须明确同意外发图片")
@@ -497,21 +525,124 @@ def _number_ge_zero(value):
 
 
 def _validate_events(v):
-    """事件保留：场所 events.retention_days 与相机 event_retention_days。"""
+    """事件保留与归并窗口校验。"""
     errs = []
     events = v.get("events")
     if events is not None:
         if not isinstance(events, dict):
             errs.append("events 必须为对象")
-        elif "retention_days" in events and \
-                not _number_ge_zero(events["retention_days"]):
-            errs.append("events.retention_days 必须为 ≥0 的数值（0=不清理）")
+        else:
+            if "retention_days" in events and \
+                    not _number_ge_zero(events["retention_days"]):
+                errs.append("events.retention_days 必须为 ≥0 的数值（0=不清理）")
+            mg = events.get("merge_gap_s")
+            qs = events.get("quiesce_s")
+            mg_ok = None
+            qs_ok = None
+            if mg is not None:
+                if isinstance(mg, bool) or not isinstance(mg, (int, float)) \
+                        or not (5 <= float(mg) <= 1800):
+                    errs.append("events.merge_gap_s 必须为 5–1800 的数值（秒）")
+                else:
+                    mg_ok = float(mg)
+            if qs is not None:
+                if isinstance(qs, bool) or not isinstance(qs, (int, float)) \
+                        or not (5 <= float(qs) <= 3600):
+                    errs.append("events.quiesce_s 必须为 5–3600 的数值（秒）")
+                else:
+                    qs_ok = float(qs)
+            if mg_ok is not None and qs_ok is not None and qs_ok < mg_ok:
+                errs.append("events.quiesce_s 不得小于 events.merge_gap_s")
+            merge_mode = events.get("merge_mode")
+            if merge_mode is not None:
+                if not isinstance(merge_mode, str) or \
+                        merge_mode.strip().lower() not in ("auto", "rule", "off"):
+                    errs.append("events.merge_mode 必须为 auto|rule|off")
     for cam in v.get("cameras") or ():
         if not isinstance(cam, dict) or "event_retention_days" not in cam:
             continue
         if not _number_ge_zero(cam["event_retention_days"]):
             errs.append("%s: event_retention_days 必须为 ≥0 的数值（0=不清理）"
                         % (cam.get("id"),))
+    return errs
+
+
+def _validate_l2(v):
+    """L2 视觉结构增强配置校验（默认 unlimited-svg，仅限本机/私网地址或本地模型目录）。"""
+    l2 = v.get("l2")
+    if l2 is None:
+        return []
+    if not isinstance(l2, dict):
+        return ["l2 必须为对象"]
+    errs = []
+    enabled = l2.get("enabled")
+    if enabled is not None and type(enabled) is not bool:
+        errs.append("l2.enabled 必须为布尔")
+    backend = str(l2.get("backend") or "unlimited-svg").strip().lower()
+    if backend not in ("unlimited-svg", "relsgg", "legacy"):
+        # 报出**实际写的值**：只说"只能为 A/B/C"，用户还得自己回头翻档案
+        # 是哪一行的哪个拼写错了。
+        errs.append("l2.backend 只能为 unlimited-svg / relsgg / legacy，"
+                    "实际为 %r" % (l2.get("backend"),))
+        return errs
+    mode = l2.get("output_mode")
+    if mode is not None and str(mode).strip().lower() not in (
+            "structured", "rendered", "both"):
+        errs.append("l2.output_mode 只能为 structured / rendered / both")
+    # provider 三选项与 L3 同构：cloud（远程接口）/ local（本机模型目录）
+    # / off（不配置）。未显式给 provider 时按 base_url、model_path 有无推断，
+    # 保持旧配置可用。
+    provider = l2.get("provider")
+    if provider is not None:
+        provider_text = str(provider).strip().lower()
+        if provider_text not in ("cloud", "local", "off"):
+            errs.append("l2.provider 只能为 cloud / local / off")
+    if enabled is True and backend == "unlimited-svg":
+        base = l2.get("base_url")
+        model_path = l2.get("model_path")
+        has_base = isinstance(base, str) and bool(base.strip())
+        has_path = isinstance(model_path, str) and bool(model_path.strip())
+        _mode = str(provider or "").strip().lower()
+        # 三种情形分别给出**可操作**的错误信息：
+        # 显式选了 provider 就要求填对应字段；只写 enabled=True（旧配置）
+        # 也判为不完整——但启动层会把它降级成"L2 不启用"而不是退出，
+        # 所以这里严格报错不会变成"装完打不开"。
+        if _mode == "off":
+            return errs
+        if _mode == "cloud" and not has_base:
+            errs.append("L2 选择云端时必须填写 l2.base_url")
+            return errs
+        if _mode == "local" and not has_path:
+            errs.append("L2 选择本地时必须填写 l2.model_path")
+            return errs
+        # 旧式 relsgg 写法（repo_path + checkpoint 成对）仍然合法：
+        # _build_l2_runner 会把它路由到 legacy 执行器。校验必须与运行时
+        # 同口径，否则老配置会被"档案不合法"挡在门外，而执行器其实接得住。
+        legacy_pair = bool(l2.get("repo_path")) and bool(l2.get("checkpoint"))
+        if not has_base and not has_path and not legacy_pair:
+            errs.append("启用 Unlimited-SVG 时必须填写 l2.base_url 或 l2.model_path")
+        elif has_base:
+            valid_base = False
+            try:
+                ok = 0 < len(base) <= 2048 and not any(
+                    c.isspace() or ord(c) < 32 for c in base)
+                parsed = urlsplit(base) if ok else None
+                ok = ok and parsed.scheme in ("http", "https") and bool(parsed.hostname)
+                ok = ok and not parsed.username and not parsed.password and "@" not in parsed.netloc
+                ok = ok and "?" not in base and "#" not in base and "\\" not in base
+                if ok:
+                    from .models import validate_base
+                    # 选了「云端服务」就允许公网地址：那正是云端模型所在。
+                    # 只允许本机/私网会让云端选项形同虚设——用户选了云端、
+                    # 填了正式厂商地址，却被告知"必须是本机或私网"。
+                    # 未选 provider 时保守处理（只允许本机/私网），保持旧行为。
+                    validate_base(base, allow_local=True,
+                                  allow_public=(_mode == "cloud"))
+                    valid_base = True
+            except ValueError:
+                valid_base = False
+            if not valid_base:
+                errs.append("l2.base_url 必须为合法的 HTTP(S) 地址")
     return errs
 
 

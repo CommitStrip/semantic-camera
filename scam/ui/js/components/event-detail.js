@@ -244,6 +244,106 @@ function recordingBlock(detail) {
  * @param {{onConfirm: Function, onMisreport: Function, onPlayback: Function,
  *          onRename: Function}} handlers
  */
+// 事件内的动作序列。
+//
+// 为什么需要它：一个事件会把"连续动作"聚合成一条（避免列表刷屏），
+// 但聚合之后如果看不到过程，事件就退化成一个时间区间加对象总数——
+// 用户想知道"这六分钟里到底发生了什么"时无从看起。
+// 后端其实一直把每个观察都存着并随详情返回（detail.observations），
+// 只是界面上没有渲染。这里把它按时间展开，一条不丢。
+function activityTimeline(detail) {
+  const rows = Array.isArray(detail.observations) ? detail.observations : [];
+  // 描述按它覆盖的区间挂到时间线上：事件被聚合成一条，但每段描述说的是
+  // 某一个时间段里发生了什么，只有挂回时间轴，用户才看得到过程。
+  const descs = (Array.isArray(detail.descriptions) ? detail.descriptions : [])
+    .filter((d) => d && d.text);
+  if (!rows.length && !descs.length) return null;
+  // 同一时刻可能有多条（多个对象/多种类型），合到一行显示，避免刷屏。
+  const groups = [];
+  for (const row of rows) {
+    const at = Number(row.observed_at) || 0;
+    const last = groups[groups.length - 1];
+    if (last && Math.abs(last.at - at) < 0.5) {
+      last.items.push(row);
+    } else {
+      groups.push({ at, items: [row] });
+    }
+  }
+  const kindText = {
+    change: t('events.kindChange'),
+    motion: t('events.kindMotion'),
+    object: t('events.kindObject'),
+    manual: t('events.kindManual'),
+  };
+  const list = h('div.activity-list', {
+    'data-testid': 'event-activity-timeline' });
+  // 把每条描述按它的 covers_to 时间放进对应的时间点。
+  const descAt = (at) => descs.find((d) => {
+    const from = Number(d.covers_from);
+    const to = Number(d.covers_to);
+    if (!Number.isFinite(to)) return false;
+    const lo = Number.isFinite(from) ? from : to;
+    return at >= lo - 0.51 && at <= to + 0.51;
+  });
+  const usedDescs = new Set();
+  for (const group of groups) {
+    const kinds = [];
+    for (const item of group.items) {
+      const label = kindText[String(item.kind || '')] || String(item.kind || '');
+      if (label && !kinds.includes(label)) kinds.push(label);
+    }
+    const count = group.items.length;
+    const hit = descAt(group.at);
+    if (hit) usedDescs.add(hit);
+    list.appendChild(h('div.activity-row', {
+      'data-has-description': hit ? '1' : '0',
+      style: { display: 'flex', gap: '10px', padding: '5px 0',
+        borderBottom: '1px solid var(--stroke-1)' },
+    }, [
+      h('span.num', { style: { flex: '0 0 auto', fontSize: '12px',
+        color: 'var(--muted)' }, text: clockSeconds(group.at) }),
+      h('div', { style: { flex: '1' } }, [
+        hit
+          ? h('div', { 'data-testid': 'activity-description',
+              style: { fontSize: '13px' }, text: String(hit.text) })
+          : null,
+        h('div.faint', { style: { fontSize: '12px' },
+          text: kinds.join(' · ') || t('events.kindChange') }),
+      ]),
+      count > 1
+        ? h('span.faint', { style: { fontSize: '12px' },
+            text: t('events.observedCount', { n: count }) })
+        : null,
+    ]));
+  }
+  // 没有对应观察点的描述（事件中段产出、观察已归档）也要列出来，
+  // 否则那几段内容就丢了——这层的原则是宁可多列，不可漏。
+  for (const d of descs) {
+    if (usedDescs.has(d)) continue;
+    const from = Number(d.covers_from);
+    if (!Number.isFinite(from)) continue;
+    list.appendChild(h('div.activity-row', {
+      'data-testid': 'activity-description-only',
+      style: { display: 'flex', gap: '10px', padding: '5px 0',
+        borderBottom: '1px solid var(--stroke-1)' },
+    }, [
+      h('span.num', { style: { flex: '0 0 auto', fontSize: '12px',
+        color: 'var(--muted)' }, text: clockSeconds(from) }),
+      h('div', { style: { flex: '1', fontSize: '13px' },
+        text: String(d.text) }),
+    ]));
+  }
+  return h('div.blk', { 'data-testid': 'event-activity' }, [
+    h('h3', null, [
+      h('span', { text: t('events.activityTitle') }),
+      h('span.faint', { style: { fontWeight: '400', marginLeft: '8px',
+        fontSize: '12px' },
+        text: t('events.activityCount', { n: rows.length }) }),
+    ]),
+    list,
+  ]);
+}
+
 export function renderEventDetail(host, detail, handlers) {
   const cb = handlers || {};
   host.replaceChildren();
@@ -324,6 +424,8 @@ export function renderEventDetail(host, detail, handlers) {
   const body = h('div.db');
   body.appendChild(h('div.media', null, frameNode(detail), stripNode(detail)));
   body.appendChild(descriptionBlock(detail, cb));
+  const timeline = activityTimeline(detail);
+  if (timeline) body.appendChild(timeline);
   body.appendChild(recordingBlock(detail));
 
   const judgement = h('div.blk', null,

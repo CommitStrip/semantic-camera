@@ -196,6 +196,27 @@ class CloudVisionBackend:
             self.budget.record()
         return {"text": text, "usage": usage}
 
+    def judge_text(self, prompt):
+        """纯文本极速复核（不传图）：给事件连续性判断用；失败返回 None。"""
+        if self.budget is not None:
+            allowed, _reason = self.budget.check()
+            if not allowed:
+                return None
+        caller = getattr(self.provider, "understand_text", None)
+        if not callable(caller):
+            return None
+        try:
+            result = caller(prompt, [], context={"frames": 0})
+        except Exception:  # noqa: BLE001
+            return None
+        text = result.get("text") if isinstance(result, dict) else result
+        text = str(text or "").strip()
+        if not text:
+            return None
+        if self.budget is not None:
+            self.budget.record()
+        return text
+
     def warmup(self, *, timeout_s=None):
         """云端无本地加载开销，这里只做"配置完整"检查，不发请求。"""
         ok = bool(getattr(self.provider, "key", "")) and bool(

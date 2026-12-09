@@ -49,10 +49,6 @@ def test_source_capture_lives_in_package_and_is_importable():
     assert module.is_file(), "运行时实现应位于 scam/win11_source_capture.py"
     roots = _imported_roots(module.read_text(encoding="utf-8"))
     assert "scripts" not in roots
-    # 运行时钩子必须从包内导入（不再走 scripts）
-    runtime = (SCAM / "win11_l2_runtime.py").read_text(encoding="utf-8")
-    assert "from .win11_source_capture import" in runtime
-    assert "from scripts.win11_source_frame_capture import" not in runtime
 
 
 def test_scripts_module_reexports_same_objects():

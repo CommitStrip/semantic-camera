@@ -45,12 +45,20 @@ let detectorModel = '';
 let detectorClasses = '';
 // 第 47 轮：保存后后端返回的逐相机运行可用性（保存成功 != 可运行）。
 let detectorReadiness = [];
-let monitorOnly = true;
+// 检测是基础能力：不再保留"仅预览"状态，始终要求一个检测模型。
+// 这个变量名保留只为兼容既有调用点（提交时恒为 false）。
+let monitorOnly = false;
 let testResult = null;
 let testing = false;
 let testController = null;
 let testSeq = 0;
 let understanding = 'off';
+let localMode = 'engine';
+let localChannel = 'ollama';
+let localBaseUrl = 'http://127.0.0.1:11434/v1';
+let localModelName = '';
+let localProbing = false;
+let localProbeResult = null;
 let localPath = '';
 let cloudProvider = '';
 let cloudBase = '';
@@ -61,6 +69,11 @@ let cloudMaxHour = '';
 let cloudMaxDay = '';
 let cloudVision = false;
 let cloudConsent = false;
+let scenarioKey = '';
+let nameTouched = false;
+let speedFrames = 2;
+let focusText = '';
+let notifyPush = '';
 let recordValue = false;
 let venueRecordValue = false;
 let retentionDays = 30;
@@ -108,28 +121,42 @@ function resetFromInfo() {
   sourceKind = prefill.source_kind || 'rtsp';
   sourceValue = prefill.source || '';
   nameValue = prefill.name || '';
+  nameTouched = Boolean(nameValue.trim());
+  scenarioKey = '';
+  const frames = Number(prefill.onset_frames);
+  speedFrames = [1, 2, 3].includes(frames) ? frames : 2;
+  const reqs = Array.isArray(prefill.policy_requirements)
+    ? prefill.policy_requirements : [];
+  focusText = prefill.policy_venue_note || reqs.join('、') || '';
+  notifyPush = prefill.notify_push || '';
   // 第 38 轮：编辑模式从**相机现有配置**回填检测模型与预览状态。
   // 此前一律用随包默认模型填充：相机用自定义模型时，只改名保存就会
   // 把模型换成默认；环境没有随包模型时会提交仅预览，直接关掉检测。
   // 首次配置（无 prefill.detector_model）仍用随包默认。
-  if (prefill.monitor_only) {
-    detectorModel = '';
-    monitorOnly = true;
-  } else if (prefill.detector_model) {
+  // 检测恒为启用：旧配置里若记着 monitor_only，也升级成带模型的配置
+  // （有随包模型就用它），而不是继续以"只预览"运行。
+  if (prefill.detector_model) {
     detectorModel = prefill.detector_model;
-    // 编辑既有相机：把已保存的类别回填成可编辑文本。
     if (Array.isArray(prefill.detector_classes)) {
       detectorClasses = prefill.detector_classes.join(', ');
     }
-    monitorOnly = false;
   } else {
     detectorModel = (info && info.default_model) || '';
-    monitorOnly = !detectorModel;
   }
+  monitorOnly = false;
   if (sourceKind === 'camera' && !String(sourceValue).trim()) sourceValue = '0';
   understanding = prefill.l3_enabled
     ? (prefill.l3_provider === 'cloud' ? 'cloud' : 'local') : 'off';
   localPath = prefill.l3_model_path || '';
+  localChannel = (prefill.l3_channel === 'ollama' || prefill.l3_channel === 'local-api')
+    ? prefill.l3_channel : 'ollama';
+  localBaseUrl = prefill.l3_base_url || (localChannel === 'local-api'
+    ? 'http://127.0.0.1:8080/v1' : 'http://127.0.0.1:11434/v1');
+  localModelName = prefill.l3_model || '';
+  localMode = (prefill.l3_model_path && prefill.l3_channel !== 'ollama'
+    && prefill.l3_channel !== 'local-api') ? 'dir' : 'engine';
+  localProbing = false;
+  localProbeResult = null;
   cloudProvider = prefill.l3_provider === 'cloud' ? 'custom' : '';
   cloudBase = prefill.cloud_base_url || '';
   cloudModel = prefill.cloud_model || '';
@@ -232,11 +259,71 @@ function addressField() {
     },
   });
   wrap.appendChild(h('div.input', { class: 'mono' }, input));
-  if (sourceKind === 'rtsp') {
-    wrap.appendChild(helpRow('lock', t('devicesAdd.addressPrivacy')));
-  } else if (sourceKind === 'camera') {
+  if (sourceKind === 'camera') {
+    wrap.appendChild(h('div.row', { style: { marginTop: '8px', gap: '8px' } },
+      ...[
+        ['0', t('setup.localQuick0')],
+        ['1', t('setup.localQuick1')],
+      ].map(([idx, label]) => h('button.chip', {
+        type: 'button',
+        class: String(sourceValue).trim() === idx ? 'on' : null,
+        'data-testid': `setup-local-quick-${idx}`,
+        onclick: () => {
+          sourceValue = idx;
+          testResult = null;
+          render();
+        },
+      }, label))));
     wrap.appendChild(helpRow('info', t('devicesAdd.localHint')));
+  } else if (sourceKind === 'rtsp') {
+    wrap.appendChild(helpRow('lock', t('devicesAdd.addressPrivacy')));
   }
+  return wrap;
+}
+
+const SCENARIO_PRESETS = [
+  { key: 'entrance', icon: 'door-open', labelKey: 'scenarioEntrance',
+    hintKey: 'scenarioEntranceHint', nameKey: 'scenarioEntranceName',
+    focusKey: 'scenarioEntranceFocus', push: 'auto' },
+  { key: 'indoor', icon: 'house', labelKey: 'scenarioIndoor',
+    hintKey: 'scenarioIndoorHint', nameKey: 'scenarioIndoorName',
+    focusKey: 'scenarioIndoorFocus', push: 'auto' },
+  { key: 'shop', icon: 'store', labelKey: 'scenarioShop',
+    hintKey: 'scenarioShopHint', nameKey: 'scenarioShopName',
+    focusKey: 'scenarioShopFocus', push: 'auto' },
+  { key: 'general', icon: 'cctv', labelKey: 'scenarioGeneral',
+    hintKey: 'scenarioGeneralHint', nameKey: 'scenarioGeneralName',
+    focusKey: 'scenarioGeneralFocus', push: 'rules' },
+];
+
+function scenarioOf(key) {
+  return SCENARIO_PRESETS.find((item) => item.key === key) || null;
+}
+
+function scenarioCards() {
+  const wrap = h('div', { style: { marginTop: '18px' } },
+    h('span.label', { text: t('setup.scenarioTitle') }));
+  const grid = h('div.scenario-grid', { 'data-testid': 'setup-scenarios' });
+  for (const item of SCENARIO_PRESETS) {
+    grid.appendChild(h('button.src', {
+      type: 'button',
+      class: scenarioKey === item.key ? 'on' : null,
+      'data-testid': `setup-scenario-${item.key}`,
+      onclick: () => {
+        scenarioKey = item.key;
+        if (!nameTouched || !nameValue.trim()) {
+          nameValue = t(`setup.${item.nameKey}`);
+        }
+        focusText = t(`setup.${item.focusKey}`);
+        notifyPush = item.push;
+        render();
+      },
+    }, h('span.k', null, icon(item.icon, 'sm'),
+      t(`setup.${item.labelKey}`)),
+    h('span.d', { text: t(`setup.${item.hintKey}`) })));
+  }
+  wrap.appendChild(grid);
+  wrap.appendChild(helpRow('info', t('setup.scenarioHint')));
   return wrap;
 }
 
@@ -252,6 +339,7 @@ function nameField() {
       autocomplete: 'off',
       oninput: (event) => {
         nameValue = event.target.value;
+        nameTouched = Boolean(nameValue.trim());
         paintFooter();
       },
     })),
@@ -260,68 +348,9 @@ function nameField() {
 }
 
 function advancedBox() {
-  const modelInput = h('input', {
-    type: 'text',
-    value: detectorModel,
-    placeholder: t('setup.detectorLabel'),
-    'data-testid': 'setup-detector',
-    spellcheck: 'false',
-    autocomplete: 'off',
-    disabled: monitorOnly,
-    oninput: (event) => { detectorModel = event.target.value; },
-  });
-  const builtin = info.default_model && !monitorOnly;
-  return h('details.fold', { 'data-testid': 'setup-advanced' },
-    h('summary', null, icon('chevron-right', 'sm chev'),
-      h('span', { style: { fontWeight: '600' },
-        text: t('setup.advancedTitle') }),
-      h('span.faint', { text: t('setup.advancedHint') })),
-    h('div.body', null,
-      h('div', null,
-        h('span.label', { text: t('setup.detectorLabel') }),
-        h('div.input', { class: 'mono' }, modelInput),
-        h('div.hint', null, icon('info', 'sm'),
-          h('span', { text: builtin ? t('setup.detectorBuiltin')
-            : t('setup.detectorHint') }))),
-      // 第 46 轮：检测类别。留空 = 沿用权重默认；显式填写由后端
-      // 按权重支持集校验（不支持的类别会被拒绝，不会静默保留）。
-      h('div', null,
-        h('span.label', { text: t('setup.detectorClassesLabel') }),
-        h('div.input', { class: 'mono' }, h('input', {
-          type: 'text',
-          value: detectorClasses,
-          placeholder: t('setup.detectorClassesPlaceholder'),
-          'data-testid': 'setup-detector-classes',
-          spellcheck: 'false',
-          autocomplete: 'off',
-          disabled: monitorOnly,
-          oninput: (event) => {
-            detectorClasses = event.target.value;
-          },
-        })),
-        h('div.hint', null, h('span', {
-          text: t('setup.detectorClassesHint'),
-        }))),
-      // L2 能力边界：非人物对象能进 L3 材料，但关系不分析。
-      h('div.hint', null, icon('info', 'sm'),
-        h('span', { text: t('setup.l2ScopeNotice') })),
-      h('label.setup-check', null,
-        h('input', {
-          type: 'checkbox',
-          checked: monitorOnly,
-          'data-testid': 'setup-monitor-only',
-          onchange: (event) => {
-            monitorOnly = event.target.checked;
-            if (monitorOnly) detectorModel = '';
-            // 第 38 轮：取消预览时优先回到相机原有模型，其次随包默认。
-            else if (((info && info.prefill) || {}).detector_model)
-              detectorModel = info.prefill.detector_model;
-            else if (info.default_model) detectorModel = info.default_model;
-            render();
-          },
-        }),
-        h('span', { text: t('setup.monitorOnly') })),
-      h('div.hint', null, h('span', { text: t('setup.monitorOnlyHint') }))));
+  // 检测是内置能力，全部写死、无需配置，也不给用户任何"可改"的错觉。
+  // 界面上不再放任何检测相关的说明——默认值正确时不需要解释。
+  return null;
 }
 
 function testPanel() {
@@ -495,18 +524,122 @@ function understandingCard(mode, iconName, titleKey, hintKey, extra) {
     extra || null));
 }
 
+async function probeSetupLocalEngines() {
+  localProbing = true;
+  render();
+  try {
+    localProbeResult = await api.setupLocalEngines();
+    const rec = localProbeResult && localProbeResult.recommended;
+    if (rec) {
+      localChannel = rec.channel || 'ollama';
+      localBaseUrl = rec.base_url || localBaseUrl;
+      if (rec.model) localModelName = rec.model;
+    }
+  } catch (error) {
+    localProbeResult = { engines: [], any_available: false };
+    toast(error && error.message ? error.message : t('error.unreadable'),
+      { tone: 'warn' });
+  } finally {
+    localProbing = false;
+    render();
+  }
+}
+
 function localFields() {
+  const modeTabs = h('div.radio-row', { style: { marginBottom: '10px' } },
+    h('button.chip', {
+      type: 'button',
+      class: localMode === 'engine' ? 'on' : null,
+      'data-testid': 'setup-local-mode-engine',
+      onclick: () => { localMode = 'engine'; render(); },
+    }, t('setup.localModeEngine')),
+    h('button.chip', {
+      type: 'button',
+      class: localMode === 'dir' ? 'on' : null,
+      'data-testid': 'setup-local-mode-dir',
+      onclick: () => { localMode = 'dir'; render(); },
+    }, t('setup.localModeDir')));
+
+  if (localMode === 'dir') {
+    return h('div', { style: { marginTop: '12px' },
+      onclick: (event) => event.stopPropagation() },
+    modeTabs,
+    h('span.label', { text: t('setup.localPathLabel') }),
+    h('div.input', { class: 'mono' }, h('input', {
+      type: 'text', value: localPath,
+      placeholder: t('setup.localPathPlaceholder'),
+      'data-testid': 'setup-local-path', spellcheck: 'false',
+      oninput: (event) => { localPath = event.target.value; paintFooter(); },
+    })),
+    h('div.hint', null, icon('info', 'sm'),
+      h('span', { text: t('setup.localPathHint') })));
+  }
+
+  const probeRows = [];
+  if (localProbeResult && Array.isArray(localProbeResult.engines)) {
+    const avail = localProbeResult.engines.filter((e) => e && e.available);
+    if (!avail.length) {
+      probeRows.push(h('div.faint', {
+        'data-testid': 'setup-local-engine-none',
+        style: { fontSize: '12px', marginTop: '6px' },
+        text: t('setup.localEngineNone'),
+      }));
+    } else {
+      for (const eng of avail) {
+        const models = Array.isArray(eng.models) ? eng.models : [];
+        const chipRow = h('div.row', { style: { gap: '6px', flexWrap: 'wrap', marginTop: '6px' } },
+          h('span.tag.ok', { text: eng.label }));
+        for (const m of models.slice(0, 6)) {
+          chipRow.appendChild(h('button.chip', {
+            type: 'button',
+            class: localModelName === m.name ? 'on' : null,
+            onclick: () => {
+              localChannel = eng.channel || 'ollama';
+              localBaseUrl = eng.base_url || localBaseUrl;
+              localModelName = m.name || '';
+              render();
+            },
+          }, m.name));
+        }
+        probeRows.push(chipRow);
+      }
+    }
+  }
+
   return h('div', { style: { marginTop: '12px' },
     onclick: (event) => event.stopPropagation() },
-  h('span.label', { text: t('setup.localPathLabel') }),
-  h('div.input', { class: 'mono' }, h('input', {
-    type: 'text', value: localPath,
-    placeholder: t('setup.localPathPlaceholder'),
-    'data-testid': 'setup-local-path', spellcheck: 'false',
-    oninput: (event) => { localPath = event.target.value; paintFooter(); },
-  })),
+  modeTabs,
+  h('div.row', { style: { gap: '8px', alignItems: 'center', marginBottom: '8px' } },
+    h('button.btn.sm', {
+      type: 'button',
+      'data-testid': 'setup-probe-local-engines',
+      disabled: localProbing,
+      onclick: () => probeSetupLocalEngines(),
+    }, icon('refresh-cw', 'sm'),
+    localProbing ? t('setup.localEngineDetecting') : t('setup.localEngineDetect')),
+    ...probeRows),
+  h('div.fields', null,
+    h('div', null,
+      h('span.label', { text: t('setup.localEngineBaseLabel') }),
+      h('div.input.mono', null, h('input', {
+        type: 'text', value: localBaseUrl,
+        'data-testid': 'setup-local-base', spellcheck: 'false',
+        oninput: (event) => {
+          localBaseUrl = event.target.value;
+          localChannel = localBaseUrl.includes(':8080') ? 'local-api' : 'ollama';
+          paintFooter();
+        },
+      }))),
+    h('div', null,
+      h('span.label', { text: t('setup.localEngineModelLabel') }),
+      h('div.input.mono', null, h('input', {
+        type: 'text', value: localModelName,
+        placeholder: t('setup.localEngineModelPlaceholder'),
+        'data-testid': 'setup-local-model', spellcheck: 'false',
+        oninput: (event) => { localModelName = event.target.value; paintFooter(); },
+      })))),
   h('div.hint', null, icon('info', 'sm'),
-    h('span', { text: t('setup.localPathHint') })));
+    h('span', { text: t('setup.localEngineHint') })));
 }
 
 function cloudFields() {
@@ -598,6 +731,37 @@ function cloudFields() {
     h('span', { text: t('setup.cloudConsent') })));
 }
 
+function speedAndFocusBlock() {
+  if (understanding === 'off') return null;
+  const speeds = [
+    [1, 'speedFast'],
+    [2, 'speedBalanced'],
+    [3, 'speedFull'],
+  ];
+  return h('div', { style: { marginTop: '14px', display: 'flex',
+    flexDirection: 'column', gap: '12px' } },
+  h('div', null,
+    h('span.label', { style: { display: 'flex', alignItems: 'center', gap: '6px' } },
+      icon('zap', 'sm'), h('span', { text: t('setup.speedLabel') })),
+    h('div.radio-row', { 'data-testid': 'setup-speed' },
+      ...speeds.map(([frames, key]) => h('button.chip', {
+        type: 'button',
+        class: speedFrames === frames ? 'on' : null,
+        'data-testid': `setup-speed-${frames}`,
+        onclick: () => { speedFrames = frames; render(); },
+      }, t(`setup.${key}`)))),
+    h('div.faint', { style: { fontSize: '12px', marginTop: '4px' },
+      text: t('setup.speedHint') })),
+  h('div', null,
+    h('span.label', { text: t('setup.focusLabel') }),
+    h('div.input', null, h('input', {
+      type: 'text', value: focusText, maxlength: '280',
+      placeholder: t('setup.focusPlaceholder'),
+      'data-testid': 'setup-focus',
+      oninput: (event) => { focusText = event.target.value; },
+    }))));
+}
+
 function understandingPane() {
   return h('div', { 'data-testid': 'setup-step-body-understanding' },
     h('h3', { style: { fontSize: '16px', fontWeight: '600' },
@@ -610,7 +774,8 @@ function understandingPane() {
       understanding === 'local' ? localFields() : null),
     understandingCard('cloud', 'cloud', 'optionCloud', 'optionCloudHint',
       understanding === 'cloud' ? cloudFields() : null),
-    understandingCard('off', 'circle-pause', 'optionOff', 'optionOffHint')));
+    understandingCard('off', 'circle-pause', 'optionOff', 'optionOffHint')),
+    speedAndFocusBlock());
 }
 
 function understoodLabel() {
@@ -673,6 +838,9 @@ function savePane() {
   const recording = recordValue
     ? t('setup.summaryRecordingOn', { n: retentionDays })
     : t('setup.summaryRecordingOff');
+  const scenarioItem = scenarioOf(scenarioKey);
+  const speedText = speedFrames === 1 ? t('setup.speedFast')
+    : speedFrames === 2 ? t('setup.speedBalanced') : t('setup.speedFull');
   return h('div', { 'data-testid': 'setup-step-body-save' },
     h('h3', { style: { fontSize: '16px', fontWeight: '600' },
       text: t('setup.saveTitle') }),
@@ -680,8 +848,13 @@ function savePane() {
       text: t('setup.saveIntro') }),
     h('div.setup-summary', { 'data-testid': 'setup-summary' },
       summaryRow(t('setup.summaryName'), nameValue.trim() || t('setup.unnamed')),
+      scenarioItem
+        ? summaryRow(t('setup.summaryScenario'), t(`setup.${scenarioItem.labelKey}`))
+        : null,
       summaryRow(t('setup.summarySource'), source),
       summaryRow(t('setup.summaryUnderstanding'), understoodLabel()),
+      understanding !== 'off'
+        ? summaryRow(t('setup.summarySpeed'), speedText) : null,
       summaryRow(t('setup.summaryRecording'), recording)),
     saveError ? h('div.bad-banner', { style: { marginTop: '14px' },
       'data-testid': 'setup-save-error' },
@@ -757,7 +930,8 @@ function bodyFor() {
       h('span.label', { text: t('setup.sourceTitle') }),
       sourceCards(),
       h('div.hint', null, icon('info', 'sm'),
-        h('span', { text: t('setup.sourceHint') })));
+        h('span', { text: t('setup.sourceHint') })),
+      scenarioCards());
   }
   if (step === 2) {
     return h('div.wizard', { 'data-testid': 'setup-step-body-connection' },
@@ -790,7 +964,12 @@ function canLeaveStep() {
   if (step === 3) return Boolean(testResult && testResult.ok);
   if (step === 4) {
     if (understanding === 'off') return true;
-    if (understanding === 'local') return Boolean(localPath.trim());
+    if (understanding === 'local') {
+      if (localMode === 'engine') {
+        return Boolean(localBaseUrl.trim() && localModelName.trim());
+      }
+      return Boolean(localPath.trim());
+    }
     const hasKey = Boolean(cloudKey.trim())
       || Boolean(info && info.prefill && info.prefill.key_saved);
     return Boolean(cloudBase.trim().startsWith('https://')
@@ -825,15 +1004,21 @@ function paintFooter() {
     foot.appendChild(h('button.btn', {
       type: 'button', 'data-testid': 'setup-back',
       disabled: saving,
-      onclick: () => { step -= 1; render(); },
+      onclick: () => {
+        // 若此前跳过了第 3 步直接进入第 4 步，返回时直接回第 2 步。
+        if (step === 4 && testResult && testResult.ok) step = 2;
+        else step -= 1;
+        render();
+      },
     }, t('setup.back')));
   }
   if (step < STEP_KEYS.length) {
+    const fastNext = step === 2 && testResult && testResult.ok;
     foot.appendChild(h('button.btn.primary', {
       type: 'button', 'data-testid': 'setup-next',
       disabled: !canLeaveStep(),
       onclick: () => next(),
-    }, step === 2 ? t('devicesAdd.nextTest') : t('common.next')));
+    }, step === 2 && !fastNext ? t('devicesAdd.nextTest') : t('common.next')));
   } else {
     foot.appendChild(h('button.btn.primary', {
       type: 'button', 'data-testid': 'setup-save',
@@ -850,11 +1035,17 @@ function next() {
         : t('setup.needName'), { tone: 'warn' });
     } else if (step === 3) toast(t('setup.needTest'), { tone: 'warn' });
     else if (step === 4 && understanding === 'local') {
-      toast(t('setup.needLocalPath'), { tone: 'warn' });
+      toast(t(localMode === 'engine' ? 'setup.needLocalEngine'
+        : 'setup.needLocalPath'), { tone: 'warn' });
     } else if (step === 4) toast(t('setup.needCloud'), { tone: 'warn' });
     return;
   }
   if (step === 2) {
+    if (testResult && testResult.ok) {
+      step = 4;
+      render();
+      return;
+    }
     step = 3;
     render();
     runTest();
@@ -866,8 +1057,24 @@ function next() {
 
 function l3Payload() {
   if (understanding === 'off') return { enabled: false };
+  const extra = { onset_frames: speedFrames };
+  const focus = String(focusText || '').trim();
+  if (focus) {
+    extra.policy = { role: 'generic', venue_note: focus, requirements: [focus] };
+  }
   if (understanding === 'local') {
-    return { enabled: true, provider: 'local', model_path: localPath.trim() };
+    if (localMode === 'engine') {
+      return {
+        enabled: true,
+        provider: 'local',
+        channel: localChannel || 'ollama',
+        base_url: localBaseUrl.trim(),
+        model: localModelName.trim(),
+        ...extra,
+      };
+    }
+    return { enabled: true, provider: 'local',
+      model_path: localPath.trim(), ...extra };
   }
   const payload = {
     enabled: true,
@@ -876,6 +1083,7 @@ function l3Payload() {
     model: cloudModel.trim(),
     vision_capable: cloudVision,
     image_upload_consent: cloudConsent,
+    ...extra,
   };
   if (cloudKey.trim()) payload.api_key = cloudKey.trim();
   if (cloudFallback.trim()) payload.model_path = cloudFallback.trim();
@@ -889,7 +1097,7 @@ function l3Payload() {
 }
 
 function savePayload() {
-  const model = monitorOnly ? '' : String(detectorModel || '').trim();
+  const model = String(detectorModel || '').trim();
   // 第 46 轮：类别按逗号/顿号/空白切分；空值不提交，让后端沿用默认。
   const classList = monitorOnly ? [] : String(detectorClasses || '')
     .split(/[,，、\s]+/).map((s) => s.trim()).filter(Boolean);
@@ -899,13 +1107,14 @@ function savePayload() {
     source: String(sourceValue || '').trim(),
     detector_model: model,
     ...(classList.length ? { detector_classes: classList } : {}),
-    monitor_only: !model,
+    monitor_only: false,   // 检测是基础能力，不再提供仅预览模式
     record_enabled: recordValue,
     venue_record_enabled: venueRecordValue,
     record_retention_days: Math.max(0, Math.min(3650,
       Number(retentionDays) || 0)),
     l3: l3Payload(),
   };
+  if (notifyPush) payload.notify_push = notifyPush;
   const prefill = (info && info.prefill) || {};
   if (prefill.camera_id) payload.camera_id = prefill.camera_id;
   return payload;
@@ -993,9 +1202,9 @@ function startHandoff() {
       }
     } catch (error) { /* 临时服务可能已关闭；到期后给手动入口 */ }
     if (mySeq !== handoffSeq || handoffTimedOut) return;
-    handoffTimer = setTimeout(tick, 500);
+    handoffTimer = setTimeout(tick, 200);
   };
-  handoffTimer = setTimeout(tick, 300);
+  handoffTimer = setTimeout(tick, 120);
 }
 
 async function openFolder() {

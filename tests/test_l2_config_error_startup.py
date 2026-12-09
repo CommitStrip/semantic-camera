@@ -88,7 +88,7 @@ def test_default_is_off_and_explicit_enable_still_relsgg():
     from scam import win11_convergence as wc
     assert wc._build_l2_runner(_venue()) is None
     runner = wc._build_l2_runner(_venue(l2={"enabled": True}))
-    assert getattr(runner, "backend_kind", None) == "relsgg"
+    assert getattr(runner, "backend_kind", None) == "unlimited-svg"
 
 
 def test_explicit_disable_still_off():

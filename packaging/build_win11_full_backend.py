@@ -175,7 +175,12 @@ def argv(mode, dist, work, spec):
            # 界面资源必须进包：后端 exe 用 ui_assets.ui_root() 找
            # <_MEIPASS>/scam/ui；不加这一条，装完打开就是「界面文件缺失」。
            "--add-data", "%s%s%s" % (REPO / "scam" / "ui", os.pathsep,
-                                         "scam/ui")]
+                                         "scam/ui"),
+           # 检测模型必须进包：向导靠 bundled_model_path() 找
+           # <exe 同级>/models/<BUNDLED_DETECTOR_FILE>。此前只在预检里
+           # 检查它存在、却没打进来，装完 default_model 为空，向导只能
+           # 落到「仅预览不告警」——检测功能等于出厂即关闭。
+           "--add-data", "%s%s%s" % (REPO / "models", os.pathsep, "models")]
     keep = []
     for m in excludes():
         if m in HEAVY:

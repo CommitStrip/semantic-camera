@@ -3,6 +3,7 @@
 // 关闭「是」与托盘「停止值守并退出」共用；停止中重入直接返回。
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
@@ -22,6 +23,7 @@ public partial class MainWindow : Window
     private readonly HashSet<string> _allowed = new();
     private readonly BackendSession _session;
     private readonly Forms.NotifyIcon _tray = new();
+    private System.Drawing.Icon? _ownedTrayIcon;
     private bool _stopInProgress;          // 重入保护：停止中不重复进入
     private bool _exitRequested;           // 已完成正常收尾，允许真正关闭
     private bool _ready;
@@ -72,7 +74,7 @@ public partial class MainWindow : Window
         _ = Dispatcher.InvokeAsync(EnsureViewAsync);
         _view.CoreWebView2InitializationCompleted += OnInit;
 
-        _tray.Icon = System.Drawing.SystemIcons.Shield;
+        _tray.Icon = LoadTrayIcon();
         _tray.Text = "语义摄像头";
         _tray.Visible = true;
         _tray.DoubleClick += (_, _) => RestoreWindow();
@@ -307,10 +309,37 @@ public partial class MainWindow : Window
     /// <summary>关闭询问选「是」绑定到同一条路径。</summary>
     internal Task<StopOutcome> StopFromCloseDialogAsync() => StopCoreAsync();
 
+    /// <summary>加载应用托盘图标：优先使用随包语义摄像头图标，避免误用 UAC 盾牌系统图标。</summary>
+    private System.Drawing.Icon LoadTrayIcon()
+    {
+        try
+        {
+            string icoPath = Path.Combine(BackendSession.InstallDir, "semantic-camera.ico");
+            if (File.Exists(icoPath))
+            {
+                _ownedTrayIcon = new System.Drawing.Icon(icoPath);
+                return _ownedTrayIcon;
+            }
+        }
+        catch (Exception) { }
+        try
+        {
+            string? procPath = Environment.ProcessPath;
+            if (!string.IsNullOrWhiteSpace(procPath) && File.Exists(procPath))
+            {
+                _ownedTrayIcon = System.Drawing.Icon.ExtractAssociatedIcon(procPath);
+                if (_ownedTrayIcon is not null) return _ownedTrayIcon;
+            }
+        }
+        catch (Exception) { }
+        return System.Drawing.SystemIcons.Application;
+    }
+
     /// <summary>退出前显式释放原生资源（WebView2 宿主与托盘）。</summary>
     private void DisposeNativeResources()
     {
         try { _tray.Visible = false; _tray.Dispose(); } catch (Exception) { }
+        try { _ownedTrayIcon?.Dispose(); _ownedTrayIcon = null; } catch (Exception) { }
         try { _view.Dispose(); } catch (Exception) { }
     }
 

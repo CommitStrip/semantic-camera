@@ -23,16 +23,10 @@ import numpy as np
 import pytest
 
 from scam.win11_l2_contract import (
-    ChangeRegion,
     CropRecord,
     CropTransform,
-    DetectionView,
     FrameIdentity,
     L2Budget,
-    L2RelationStage,
-    L2Status,
-    L2TaskInput,
-    ObjectRef,
     RelationCandidate,
     Uncertainty,
 )
@@ -64,26 +58,14 @@ IDENT = FrameIdentity("camA", "r1", "c1", 7, 3, 1000.0, "capture")
 
 # ---- 构造辅助 ---------------------------------------------------------------
 
-class FakeModel:
-    """最小假模型（鸭子类型即可满足 stage 注入；不继承不加载）。"""
-
-    model_ref = "fake-relate/crops"
-
-    def __init__(self, triples=()):
-        self.triples = tuple(triples)
-
-    def infer(self, frame_bgr, boxes_px, labels, vocabulary):
-        return list(self.triples)
-
-
 def make_frame(value=5, w=200, h=100):
     return np.full((h, w, 3), value, dtype=np.uint8)
 
 
 def make_candidate(score, relation="holding", frame_id=7):
     return RelationCandidate(
-        subject=ObjectRef(f"camA:r1:track:1", frame_id, True),
-        obj=ObjectRef(f"camA:r1:track:2", frame_id, True),
+        subject=f"camA:r1:f{frame_id}:track:1",
+        obj=f"camA:r1:f{frame_id}:track:2",
         relation=relation, graph="spatial", score_raw=score,
         vocabulary_id="v1", uncertainty=Uncertainty())
 
@@ -91,26 +73,6 @@ def make_candidate(score, relation="holding", frame_id=7):
 def make_request(score, subj_box, obj_box, relation="holding"):
     return CropRequest(make_candidate(score, relation), tuple(subj_box),
                        tuple(obj_box))
-
-
-def make_task(dets, *, triples=(), change=(), w=200, h=100, prev=None,
-              budget=None):
-    frame = make_frame(w=w, h=h)
-    return L2TaskInput(
-        identity=FrameIdentity("camA", "r1", "c1", 7, 3, 1000.0, "capture"),
-        frame_bgr=frame, width=w, height=h, detections=tuple(dets),
-        l1_status="ok", change_regions=tuple(change), prev=prev, next=None,
-        prev_gap_ms=None, next_gap_ms=None, vocabulary_id="v1",
-        relation_vocabulary=("holding",), budget=budget or L2Budget())
-
-
-def det(bbox):
-    return DetectionView("person", 0.9, tuple(bbox), None, False)
-
-
-def _triple(s, o, score):
-    return {"s": s, "o": o, "relation": "holding", "graph": "spatial",
-            "score": score}
 
 
 # ---- a. 纯几何助手 -----------------------------------------------------------
@@ -346,7 +308,7 @@ def test_verify_participant_coverage_flags_violations():
     assert len(violations) == 1
     crop_id, object_id, ratio = violations[0]
     assert crop_id == "camA:r1:frame:7:crop:0"
-    assert object_id == cand.obj.object_id
+    assert object_id == cand.obj
     assert ratio == pytest.approx(0.0)
     assert verify_participant_coverage([record], []) == ()
 
@@ -580,8 +542,8 @@ def test_whole_frame_fallback_record_and_isolation():
 def test_whole_frame_crop_accepts_participants():
     """C-135 §六：全景参与者=全部参与对象（显式传入，零对象显式为空）。"""
     frame = make_frame(value=5)
-    ref_a = ObjectRef("camA:r1:track:1", 7, True)
-    ref_b = ObjectRef("camA:r1:track:2", 7, True)
+    ref_a = "camA:r1:track:1"
+    ref_b = "camA:r1:track:2"
     record, image = build_whole_frame_crop(frame, IDENT,
                                            participants=(ref_a, ref_b))
     assert record.participants == (ref_a, ref_b)
@@ -621,110 +583,3 @@ def test_change_region_crops_valid_invalid_and_cap():
     assert budget_dropped_c == 0
     assert records_c[0].transform.clamped is True
     assert records_c[0].transform.bbox_px == (180, 90, 200, 100)
-
-
-# ---- h. stage 级装配（全景恒保留槽 0 + 优先级 + 覆盖不变式） -----------------
-
-def test_stage_fallback_whole_frame_and_change_regions_coexist():
-    """无候选/失败：全景与变化区域兜底并存不互替；全景参与者=全部可用
-    对象（C-135 §六）；prev=None 显式缺失。"""
-    dets = (det((0.1, 0.2, 0.3, 0.4)), det((0.5, 0.5, 0.2, 0.25)))
-    change = (ChangeRegion(0.1, 0.1, 0.2, 0.2), ChangeRegion(0.6, 0.6, 0.3, 0.3))
-    stage = L2RelationStage(FakeModel(()))                # 模型无关系输出
-    out = stage.process(make_task(dets, change=change))
-    assert out.status is L2Status.NO_RELATION_ABOVE_FLOOR
-    kinds = [c.transform.whole_frame_fallback for c in out.crops]
-    assert kinds == [True, False, False]                  # 全景 + 两块局部并存
-    ids = [c.crop_id for c in out.crops]
-    assert ids[0].endswith(":crop:whole")
-    assert ids[1].endswith(":chg:0") and ids[2].endswith(":chg:1")
-    # 全景参与者=全部可用对象（帧内标识，引用不伪造）；变化区域无对象语义
-    assert [ref.object_id for ref in out.crops[0].participants] \
-        == ["camA:r1:frame:7:det:0", "camA:r1:frame:7:det:1"]
-    assert out.crops[1].participants == () and out.crops[2].participants == ()
-    assert all(c.reason_candidates == () for c in out.crops)
-    assert len(out.crop_images) == len(out.crops)
-    assert all(img is not None for img in out.crop_images)
-    assert out.omission.crops_dropped == 0
-    # prev=None 显式缺失：不产任何 prev 证据（identity 只有 cur）
-    assert out.identity.frame_id == 7
-    assert all(c.identity.frame_id == 7 for c in out.crops)
-    # L3 分支一一对应：种类/缺失显式
-    assert [b.branch_kind for b in out.l3_branches] \
-        == ["panorama", "change_region", "change_region"]
-    assert all(b.prev_detections is None for b in out.l3_branches)
-
-
-def test_stage_model_failure_fallback_still_produces_both_branches():
-    """失败态兜底照常：失败不冒充"无关系"，也不切断全景/变化区域支路。"""
-
-    class Boom(FakeModel):
-        def infer(self, frame_bgr, boxes_px, labels, vocabulary):
-            raise TimeoutError("over budget")
-
-    dets = (det((0.1, 0.2, 0.3, 0.4)), det((0.5, 0.5, 0.2, 0.25)))
-    change = (ChangeRegion(0.1, 0.1, 0.2, 0.2),)
-    out = L2RelationStage(Boom()).process(make_task(dets, change=change))
-    assert out.status is L2Status.TIMEOUT
-    assert out.candidates == ()
-    assert [c.transform.whole_frame_fallback for c in out.crops] == [True, False]
-    assert len(out.crop_images) == 2
-    assert math.isfinite(out.timings_ms["total"])
-
-
-def test_stage_ok_state_panorama_and_relation_crop_coexist():
-    """C-135 §六 核心：有关系候选成功（ok）也保留全景（槽 0，原图整帧切片，
-    participants=全部参与对象），与关系裁图并存。"""
-    dets = (det((0.25, 0.25, 0.25, 0.25)), det((0.5, 0.25, 0.25, 0.25)))
-    out = L2RelationStage(FakeModel((_triple(0, 1, 0.9),))).process(
-        make_task(dets))
-    assert out.status is L2Status.OK
-    assert len(out.candidates) == 1
-    pano = out.crops[0]
-    assert pano.transform.whole_frame_fallback is True
-    assert pano.transform.bbox_px == (0, 0, 200, 100)
-    assert [ref.object_id for ref in pano.participants] \
-        == ["camA:r1:frame:7:det:0", "camA:r1:frame:7:det:1"]
-    assert out.crops[1].transform.whole_frame_fallback is False
-    assert len(out.crop_images) == 2
-    assert out.crop_images[0].shape == (100, 200, 3)
-    assert out.omission.crops_dropped == 0
-
-
-def test_stage_merged_crop_participants_covered_at_least_half():
-    """stage 级覆盖不变式：去重合并后的关系裁图，其 participants 与实际
-    裁框相交 ≥ 各自可见面积 50%（记录与实际裁图一致）。"""
-    dets = (det((0.2, 0.2, 0.2, 0.2)), det((0.5, 0.2, 0.2, 0.2)))
-    out = L2RelationStage(FakeModel((_triple(0, 1, 0.9), _triple(1, 0, 0.8)))
-                          ).process(make_task(dets))
-    assert out.status is L2Status.OK
-    assert len(out.crops) == 2                            # 全景 + 合并裁图
-    rel = out.crops[1]
-    assert rel.merged_count == 1
-    assert len(rel.reason_candidates) == 2                # 来源候选全部保留
-    assert rel.participants == (rel.reason_candidates[0].subject,
-                                rel.reason_candidates[0].obj)
-    for box in (dets[0].bbox_norm, dets[1].bbox_norm):
-        assert coverage_ratio(tuple(box), rel.transform.bbox_norm) \
-            >= PARTICIPANT_MIN_COVERAGE
-
-
-def test_stage_max_crops_total_two_priority_panorama_first():
-    """stage 级总预算：max_crops_total=2 → 全景 + 1 关系裁图，其余显式
-    进 omission；变化区域因无剩余槽位被舍弃并计数。"""
-    dets = (det((0.05, 0.05, 0.08, 0.08)), det((0.3, 0.05, 0.08, 0.08)),
-            det((0.6, 0.05, 0.08, 0.08)))
-    change = (ChangeRegion(0.05, 0.8, 0.1, 0.1),)
-    budget = L2Budget(max_crops_total=2)
-    out = L2RelationStage(FakeModel((_triple(0, 1, 0.9), _triple(1, 2, 0.8),
-                                     _triple(0, 2, 0.7)))).process(
-        make_task(dets, change=change, budget=budget))
-    assert out.status is L2Status.OK
-    assert out.crops[0].transform.whole_frame_fallback is True   # 全景槽 0
-    assert len(out.crops) == len(out.crop_images) == 2           # 全景+1 关系
-    assert out.crops[1].reason_candidates[0].score_raw == pytest.approx(0.9)
-    assert "budget_cap=2" in out.omission.reason
-    assert "change_region_budget_cap=1" in out.omission.reason
-    assert out.omission.crops_dropped == 3
-    assert [b.branch_kind for b in out.l3_branches] \
-        == ["panorama", "relation_crop"]

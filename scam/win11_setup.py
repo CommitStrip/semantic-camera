@@ -138,7 +138,12 @@ def build_initial_venue(payload):
         # l3 remains a legacy-configuration signal in the runtime.
         # 长事件增量提交同样是"没勾就不开"：写出来让出厂配置自解释，
         # 而不是靠运行时 cfg.get('enabled', False) 的缺省值兜着。
-        "l3": {"enabled": False, "incremental": {"enabled": False}},
+        # 增量理解默认开启：事件会被聚合成一条，但**过程要逐段描述**，
+        # 否则一条十分钟的事件只剩开头结尾两句话，中间发生的事全丢。
+        # 8 秒一段是 VUS 实测的性价比点：再密就是白花钱，再疏就漏掉转折。
+        "l3": {"enabled": False,
+               "incremental": {"enabled": True, "min_interval_s": 8,
+                               "max_wait_s": 20, "turn_motion": 0.02}},
         # 出厂增强链显式关闭：不依赖"缺键即关闭"的隐式行为（新配置缺键
         # 在运行时反而会默认装配），需要四层时在配置里写 enabled=true。
         "enhancement": {"enabled": False},
@@ -167,7 +172,7 @@ def build_initial_venue(payload):
         # 界面里的数字是文本：这里统一转成整数或丢弃空值，
         # 否则校验会因为类型不符直接拒绝（用户会以为是自己填错了）。
         for key in ("cloud_max_calls_per_hour", "cloud_max_calls_per_day",
-                    "fallback_after_failures"):
+                    "fallback_after_failures", "onset_frames"):
             if key not in l3:
                 continue
             raw = l3[key]
@@ -192,9 +197,11 @@ def build_initial_venue(payload):
                  "api_key_ref", "image_upload_consent", "vision_capable",
                  "model_path", "fallback_after_failures",
                  "fallback_cooldown_s", "cloud_max_calls_per_hour",
-                 "cloud_max_calls_per_day")
+                 "cloud_max_calls_per_day", "onset_frames", "policy",
+                 "channel")
                 if l3.get("provider", "local") == "cloud" else
-                ("enabled", "provider", "model_path"))
+                ("enabled", "provider", "channel", "base_url", "model",
+                 "model_path", "onset_frames", "policy"))
         venue["l3"] = {key: l3[key] for key in keys if key in l3}
         # 审计 06（P0）：L4 是理解主链的一部分，向导必须把它落进配置，
         # 否则本地路径拿不到 L4 与 EventProgress。默认随理解开关启用；
@@ -206,7 +213,15 @@ def build_initial_venue(payload):
         venue["l3"]["l4"] = {"enabled": bool(l4_enabled)}
         # 增量理解默认关闭：向导不提供该开关时也把默认值写进档案，
         # 让"出厂即关闭"在配置里可见，而不是只能读代码才知道。
-        venue["l3"].setdefault("incremental", {"enabled": False})
+        venue["l3"].setdefault(
+            "incremental",
+            {"enabled": True, "min_interval_s": 8,
+             "max_wait_s": 20, "turn_motion": 0.02})
+    if "notify_push" in payload and payload["notify_push"] is not None:
+        push = str(payload["notify_push"]).strip()
+        if push not in ("auto", "all", "objects", "rules"):
+            raise ValueError("notify_push 只能为 auto/all/objects/rules")
+        venue["notify"] = {"push": push}
     errors = validate_venue(venue)
     if errors:
         raise SetupRejected("；".join(errors))
@@ -395,6 +410,14 @@ def merge_venue_for_edit(existing, payload):
                     old_l3[key] = fresh_l3[key]
             merged["l3"] = old_l3
 
+    if "notify_push" in payload and payload["notify_push"] is not None:
+        push = str(payload["notify_push"]).strip()
+        if push not in ("auto", "all", "objects", "rules"):
+            raise SetupRejected("notify_push 只能为 auto/all/objects/rules")
+        notify_cfg = dict(existing.get("notify") or {})
+        notify_cfg["push"] = push
+        merged["notify"] = notify_cfg
+
     errors = validate_venue(merged)
     if errors:
         raise SetupRejected("；".join(errors))
@@ -560,7 +583,7 @@ def _handoff_watcher(state):
                 time.sleep(float(getattr(state, 'handoff_hold_s', 3.0)))
                 state.handoff_expired.set()
                 break
-        time.sleep(0.5)
+        time.sleep(0.15)
     # 第 39 轮：无论成功与否，过期后都要让页面能明确知道。
     if not state.handoff_expired.is_set():
         state.handoff_expired.set()
@@ -612,6 +635,7 @@ def l3_view(venue):
     return {
         "enabled": l3.get("enabled") is True,
         "provider": l3.get("provider") or "local",
+        "channel": l3.get("channel") or "transformers",
         "model_path": l3.get("model_path"),
         "base_url": l3.get("base_url"),
         "model": l3.get("model"),
@@ -621,6 +645,7 @@ def l3_view(venue):
         "fallback_cooldown_s": l3.get("fallback_cooldown_s"),
         "structured": l3.get("structured") is not False,
         "narrative": l3.get("narrative") is True,
+        "onset_frames": l3.get("onset_frames") or 3,
         "policy": _policy_view(l3.get("policy")),
         "vision_capable": l3.get("vision_capable") is True,
         "image_upload_consent": l3.get("image_upload_consent") is True,
@@ -644,7 +669,7 @@ def apply_l3_update(venue, patch, *, camera_id=None):
                "cloud_max_calls_per_hour", "cloud_max_calls_per_day",
                "fallback_after_failures", "fallback_cooldown_s",
                "vision_capable", "image_upload_consent", "api_key",
-               "structured", "narrative", "policy",
+               "structured", "narrative", "policy", "onset_frames",
                # 新增（界面可配）：云端协议 / 重试 / 本地装载器 / 精度
                "protocol", "max_attempts", "retry_after_cap",
                "channel", "dtype"}
@@ -657,7 +682,7 @@ def apply_l3_update(venue, patch, *, camera_id=None):
     # 界面提交的数字是文本：与首次向导同口径转换，
     # 否则校验会以"必须为正整数"拒绝，用户以为是自己填错。
     numeric = ("cloud_max_calls_per_hour", "cloud_max_calls_per_day",
-               "fallback_after_failures")
+               "fallback_after_failures", "onset_frames")
     for key, value in patch.items():
         if key == "api_key":
             continue
@@ -708,6 +733,9 @@ def prefill_from_venue(venue):
     camera = cameras[0] if cameras else {}
     detector = camera.get("detector") or {}
     l3 = venue.get("l3") or {}
+    policy = l3.get("policy") if isinstance(l3.get("policy"), dict) else {}
+    reqs = policy.get("requirements") if isinstance(policy.get("requirements"), list) else []
+    notify = venue.get("notify") if isinstance(venue.get("notify"), dict) else {}
     out = {
         "camera_id": camera.get("id"),
         "name": camera.get("name"),
@@ -735,7 +763,14 @@ def prefill_from_venue(venue):
             if isinstance(venue.get("recording"), dict) else None),
         "l3_enabled": l3.get("enabled") is True,
         "l3_provider": l3.get("provider") or "local",
+        "l3_channel": l3.get("channel") or "transformers",
+        "l3_base_url": l3.get("base_url"),
+        "l3_model": l3.get("model"),
         "l3_model_path": l3.get("model_path"),
+        "onset_frames": l3.get("onset_frames"),
+        "policy_venue_note": policy.get("venue_note"),
+        "policy_requirements": list(reqs),
+        "notify_push": notify.get("push"),
         "cloud_base_url": l3.get("base_url"),
         "cloud_model": l3.get("model"),
         "cloud_fallback_model": l3.get("model_path"),
@@ -886,6 +921,10 @@ class SetupHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/setup/handoff":
             self._json(self._handoff_state())
+            return
+        if path == "/api/setup/local-engines":
+            from .local_engine_probe import probe_local_engines
+            self._json(probe_local_engines())
             return
         self._json({"error": "not found"}, 404)
 

@@ -246,7 +246,6 @@ def build(with_model=False):
             "--specpath", str(WORK_ROOT),
             "--exclude-module", "tests", "--exclude-module", "pytest",
             "--exclude-module", "scam.win11_acceptance",
-            "--exclude-module", "scam.win11_r3_acceptance",
             "--exclude-module", "matplotlib", "--exclude-module", "tkinter",
             # 发行包自包含：不跟随完整 vus 上游与其重型传递依赖（torch/yt_dlp/
             # av/websockets…）。收敛主链需要的变化观察由 scripts/vendor_vus.py

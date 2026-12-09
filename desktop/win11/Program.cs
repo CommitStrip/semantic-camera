@@ -9,11 +9,19 @@ namespace SemanticCamera.Desktop;
 
 public static class Program
 {
+    private const string ExplicitAppUserModelId = "SemanticCamera";
     private static Mutex? _single;
+
+    [System.Runtime.InteropServices.DllImport("shell32.dll",
+        SetLastError = true,
+        CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern int SetCurrentProcessExplicitAppUserModelID(string appId);
 
     [STAThread]
     public static int Main(string[] args)
     {
+        try { SetCurrentProcessExplicitAppUserModelID(ExplicitAppUserModelId); }
+        catch (Exception) { }
         bool first = true;
         _single = new Mutex(true, IpcChannelName(), out first);
         if (!first)

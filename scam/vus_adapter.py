@@ -282,7 +282,31 @@ class VusObservationAdapter:
         observations = []
         counts = {}
         fast_size = getattr(self.pipeline, "fast_small_size", None)
+        # 语义门控：把"有意义的运动"与"原地抖动/光线变化"分开。
+        # 只在**运动类**事件上判：change 事件是画面级变化信号，仍按原样
+        # 记录（它们不直接开车件），这里过滤的是会触发事件的那些。
+        gate = getattr(self, "trajectory_gate", None)
+        if gate is None:
+            from .gate import TrajectoryGate
+            gate = TrajectoryGate()
+            self.trajectory_gate = gate
+        gate_skips = []
         for event in events:
+            # 运动事件先过语义门：整片亮度跳变、原地抖动不往下游送，
+            # 否则列表会被树枝/窗帘/天光的噪声事件淹没。
+            if isinstance(event, dict) and event.get("type") in (
+                    "motion_start", "motion", "motion_end"):
+                boxes = event.get("boxes") or ()
+                try:
+                    ratio = float(event.get("ratio") or 0.0)
+                except (TypeError, ValueError):
+                    ratio = 0.0
+                gw, gh = (fast_size or (16, 16))
+                meaningful, why = gate.judge(list(boxes), ratio,
+                                             int(gw), int(gh))
+                if not meaningful:
+                    gate_skips.append(why)
+                    continue
             if (isinstance(event, dict) and event.get("boxes")
                     and fast_size and "fast_size" not in event):
                 # 运动框是 VUS 小图像素坐标；带上小图尺寸，下游才能把框换算
@@ -315,6 +339,10 @@ class VusObservationAdapter:
                 frame_id=frame_id,
                 observed_at=self._map_time(event.get("t", timestamp)),
                 sub=sub))
+        if gate_skips:
+            # 只统计计数，不刷屏：排查时看得到"拦了多少、为什么拦"。
+            self._gate_skipped = getattr(self, "_gate_skipped", 0) + len(gate_skips)
+            self._gate_skip_reasons = gate_skips[-1]
         return True, frame, observations, mapped_ts
 
     def read(self):

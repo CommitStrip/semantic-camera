@@ -258,3 +258,45 @@ def plan_detector(model_path, *, conf=None, classes=None, input_size=None):
 
     return DetectorPlan(detector=detector, capability="alerting",
                         model_path=model_path)
+
+
+def default_hybrid_detector_path():
+    """按优先序解析本机默认轻量化人体检测权重；找不到返回 None。"""
+    import os
+    from pathlib import Path
+    from . import model_registry
+    from .win11_launcher import bundled_model_path
+
+    candidates = []
+    bundled = bundled_model_path()
+    if bundled:
+        candidates.append(Path(bundled))
+    try:
+        candidates.append(
+            model_registry.install_dir("rtmdet-n-person") / "rtmdet-n-person.onnx"
+        )
+    except Exception:  # noqa: BLE001
+        pass
+    pkg_models = Path(__file__).resolve().parent.parent / "models"
+    candidates.append(pkg_models / "rtmdet-n-person.onnx")
+    candidates.append(pkg_models / "person-detector.onnx")
+    for candidate in candidates:
+        try:
+            if candidate and os.path.isfile(str(candidate)):
+                return str(candidate)
+        except OSError:
+            continue
+    return None
+
+
+def default_hybrid_detector_config():
+    """返回默认混合模式检测器配置（找不到可用权重时诚实退回 none）。"""
+    path = default_hybrid_detector_path()
+    if not path:
+        return {"engine": "none"}
+    return {
+        "engine": "onnx",
+        "model": path,
+        "classes": ["person"],
+        "conf": float(RTMDET_DEFAULT_CONF),
+    }

@@ -9,11 +9,12 @@
 .rail a{width:60px;height:56px;border-radius:var(--r-lg);display:flex;
   flex-direction:column;align-items:center;justify-content:center;gap:3px;
   color:var(--text-2);text-decoration:none;font-size:11px;line-height:14px;
-  position:relative;transition:background 120ms var(--ease),
-  color 120ms var(--ease)}
+  font-weight:500;position:relative;transition:background 130ms var(--ease),
+  color 130ms var(--ease),box-shadow 130ms var(--ease)}
 .rail a .i{width:20px;height:20px}
 .rail a:hover{background:var(--surface-1);color:var(--text-1)}
-.rail a.on{background:var(--surface-2);color:var(--text-1)}
+.rail a.on{background:var(--surface-2);color:var(--text-1);
+  box-shadow:var(--shadow-card)}
 .rail a.on::before{content:"";position:absolute;left:-6px;top:18px;width:3px;
   height:20px;border-radius:2px;background:var(--accent)}
 .rail a.on .i{color:var(--accent-text)}
@@ -48,8 +49,10 @@
 .search{width:100%;height:36px;display:flex;align-items:center;gap:8px;
   padding:0 10px 0 12px;background:var(--surface-1);
   border:1px solid var(--stroke-2);border-radius:var(--r-md);
-  color:var(--text-3);font-size:13px;margin:0;min-width:0;cursor:text}
-.search:focus-within{border-color:var(--stroke-3)}
+  color:var(--text-3);font-size:13px;margin:0;min-width:0;cursor:text;
+  transition:border-color 130ms var(--ease),box-shadow 130ms var(--ease)}
+.search:hover{border-color:var(--stroke-3)}
+.search:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
 .search input{flex:1;min-width:0;border:0;background:none;outline:none;
   font-size:13px;color:var(--text-1)}
 .search input::placeholder{color:var(--text-3)}
@@ -61,8 +64,11 @@
 .status-pill{display:flex;align-items:center;gap:8px;height:32px;
   padding:0 12px;border-radius:16px;background:var(--surface-1);
   border:1px solid var(--stroke-1);font-size:13px;color:var(--text-2);
-  white-space:nowrap;flex:none}
-.status-pill:hover{background:var(--surface-2);color:var(--text-1)}
+  white-space:nowrap;flex:none;box-shadow:var(--shadow-card);
+  transition:background 130ms var(--ease),border-color 130ms var(--ease),
+  color 130ms var(--ease)}
+.status-pill:hover{background:var(--surface-2);border-color:var(--stroke-2);
+  color:var(--text-1)}
 
 .badge-count{position:absolute;top:4px;right:3px;min-width:16px;height:16px;
   padding:0 4px;border-radius:8px;background:var(--danger);color:#fff;
@@ -92,7 +98,11 @@
 
 /* ---- 右侧抽屉 ---- */
 .scrim{position:fixed;inset:0;background:var(--scrim);z-index:70;
-  animation:fade 200ms var(--ease)}
+  animation:fade 200ms var(--ease);
+  /* 背景模糊：弹窗后的内容虚化，视线聚焦到确认事项上。
+     backdrop-filter 由合成器处理，不参与重排；模糊半径保持 4px，
+     在低配机器上开销可忽略。 */
+  backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px)}
 @keyframes fade{from{opacity:0}to{opacity:1}}
 .drawer{position:fixed;top:0;right:0;bottom:0;width:480px;max-width:92vw;
   background:var(--bg-app);border-left:1px solid var(--stroke-2);z-index:71;
@@ -181,11 +191,13 @@
 .subnav{display:flex;flex-direction:column;gap:2px;align-content:start}
 .subnav .g{font-size:12px;color:var(--text-3);padding:4px 10px 6px}
 .subnav a,.subnav button{height:36px;display:flex;align-items:center;gap:10px;
-  padding:0 10px;border-radius:var(--r-md);font-size:13px;color:var(--text-2);
-  position:relative;text-align:left;background:none;border:0;width:100%}
+  padding:0 12px;border-radius:var(--r-md);font-size:13px;color:var(--text-2);
+  position:relative;text-align:left;background:none;border:0;width:100%;
+  transition:background 120ms var(--ease),color 120ms var(--ease)}
 .subnav a:hover,.subnav button:hover{background:var(--surface-1);
   color:var(--text-1)}
-.subnav a.on,.subnav button.on{background:var(--surface-2);color:var(--text-1)}
+.subnav a.on,.subnav button.on{background:var(--surface-2);color:var(--text-1);
+  font-weight:500;box-shadow:var(--shadow-card)}
 .subnav a.on::before,.subnav button.on::before{content:"";position:absolute;
   left:0;top:9px;bottom:9px;width:3px;border-radius:2px;
   background:var(--accent)}

@@ -86,5 +86,3 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit 1 }
           & pwsh -NoProfile -ExecutionPolicy Bypass -File $parseScript "$PWD/deploy/install-win11.ps1"
           if ($LASTEXITCODE -ne 0) { exit 1 }
-          & pwsh -NoProfile -ExecutionPolicy Bypass -File $parseScript "$PWD/deploy/run-win11-r3-acceptance.ps1"
-          if ($LASTEXITCODE -ne 0) { exit 1 }

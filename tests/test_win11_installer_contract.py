@@ -262,3 +262,25 @@ def test_readme_documents_build_and_behavior():
     assert "AppVersion" in readme
     assert "localappdata" in readme.lower()
     assert "未接通项" in readme
+
+
+# ---------------------------------------------------------------- 官方 Windows 规范
+
+def test_installer_and_desktop_manifest_follow_windows_guidelines():
+    """安装器自选目录/64位/现代向导/AUMID 与桌面壳标准 manifest 契约。"""
+    text = _iss_text()
+    assert "ArchitecturesInstallIn64BitMode=x64compatible" in text
+    assert "DisableDirPage=no" in text
+    assert "PrivilegesRequiredOverridesAllowed=dialog" in text
+    assert "WizardStyle=modern" in text
+    assert 'AppUserModelID: "SemanticCamera"' in text
+
+    root = Path(__file__).resolve().parents[1]
+    manifest = (root / "desktop" / "win11" / "app.manifest").read_text(encoding="utf-8")
+    assert 'requestedExecutionLevel level="asInvoker"' in manifest
+    assert "{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}" in manifest
+    assert "PerMonitorV2" in manifest
+    assert "<longPathAware" in manifest and ">true<" in manifest
+
+    main_cs = (root / "desktop" / "win11" / "MainWindow.cs").read_text(encoding="utf-8")
+    assert "SystemIcons.Shield" not in main_cs

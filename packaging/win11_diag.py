@@ -47,7 +47,15 @@ def run_diag(argv):
 
     home = os.path.expanduser("~")
     exe_dir = os.path.dirname(os.path.abspath(sys.executable))
-    temp = tempfile.gettempdir()
+    # tempfile.gettempdir() 在没有可用临时目录时**直接抛异常**，
+    # 而诊断工具的目的是"报出问题"，不是"因为问题而崩溃"。
+    # 这里包一层：拿不到就如实记下，继续输出其余诊断。
+    temp_error = None
+    try:
+        temp = tempfile.gettempdir()
+    except Exception as exc:  # noqa: BLE001
+        temp = ""
+        temp_error = type(exc).__name__ + ": " + str(exc)[:200]
     payload = {
         "schema": "scam.diag/v1",
         "executable": sys.executable,
@@ -56,6 +64,7 @@ def run_diag(argv):
         "user": os.environ.get("USERNAME"),
         "integrity": _integrity_level(),
         "env_localappdata": os.environ.get("LOCALAPPDATA"),
+        "temp_error": temp_error,
         "probes": [
             _probe("exe_dir", exe_dir),
             _probe("temp", temp),

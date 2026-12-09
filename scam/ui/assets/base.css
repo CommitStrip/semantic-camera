@@ -1,6 +1,11 @@
 /* base.css —— 重置、排版与基础控件（令牌见 tokens.css） */
 
 *,*::before,*::after{box-sizing:border-box}
+*{scrollbar-width:thin;scrollbar-color:var(--surface-scroll) transparent}
+::-webkit-scrollbar{width:6px;height:6px}
+::-webkit-scrollbar-track{background:transparent}
+::-webkit-scrollbar-thumb{background:var(--surface-scroll);border-radius:3px}
+::-webkit-scrollbar-thumb:hover{background:var(--surface-scroll-hover)}
 html,body{margin:0;padding:0}
 html{height:100%}
 body{
@@ -31,7 +36,7 @@ img,video{display:block;max-width:100%}
 @media (prefers-reduced-motion:reduce){
   *{animation-duration:.001ms !important;animation-iteration-count:1 !important;
     transition-duration:.001ms !important}
-  .i.spin{animation:none}
+  .i.spin,.feed .live i{animation:none}
 }
 
 /* ---- 排版工具 ---- */
@@ -50,23 +55,26 @@ img,video{display:block;max-width:100%}
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;
   height:32px;padding:0 12px;border-radius:var(--r-md);font-size:13px;
   font-weight:500;border:1px solid var(--stroke-2);background:var(--surface-2);
-  color:var(--text-1);white-space:nowrap;transition:background 120ms var(--ease),
-  border-color 120ms var(--ease)}
-.btn:hover{background:var(--surface-3)}
-.btn:active{background:var(--surface-3)}
+  color:var(--text-1);white-space:nowrap;transition:background 130ms var(--ease),
+  border-color 130ms var(--ease),box-shadow 130ms var(--ease),
+  transform 90ms var(--ease)}
+.btn:hover{background:var(--surface-3);border-color:var(--stroke-3)}
+.btn:active:not([disabled]){background:var(--surface-3);transform:translateY(1px)}
 .btn[disabled],.btn[aria-disabled="true"]{opacity:.45;cursor:not-allowed}
 .btn.primary{background:var(--accent);border-color:transparent;
-  color:var(--text-on-accent)}
-.btn.primary:hover{background:var(--accent-hover)}
+  color:var(--text-on-accent);box-shadow:var(--shadow-accent)}
+.btn.primary:hover{background:var(--accent-hover);border-color:transparent}
 .btn.ghost{background:transparent;border-color:transparent;color:var(--text-2)}
-.btn.ghost:hover{background:var(--surface-2);color:var(--text-1)}
+.btn.ghost:hover{background:var(--surface-2);border-color:transparent;
+  color:var(--text-1)}
 .btn.sm{height:28px;padding:0 10px;font-size:12px}
 .btn.danger{color:var(--danger)}
+.btn.danger:hover{background:var(--danger-soft);border-color:rgba(240,82,79,.35)}
 .btn.block{width:100%}
 
 .icon-btn{width:36px;height:36px;border-radius:var(--r-md);display:grid;
   place-items:center;color:var(--text-2);position:relative;background:none;
-  border:0}
+  border:0;transition:background 120ms var(--ease),color 120ms var(--ease)}
 .icon-btn:hover{background:var(--surface-2);color:var(--text-1)}
 .icon-btn.sm{width:32px;height:32px}
 
@@ -75,16 +83,21 @@ img,video{display:block;max-width:100%}
   background:var(--surface-1);border:1px solid var(--stroke-1)}
 .seg button,.seg span{height:26px;min-width:28px;padding:0 8px;display:grid;
   place-items:center;border-radius:4px;color:var(--text-2);font-size:12px;
-  background:none;border:0}
-.seg button.on,.seg span.on{background:var(--surface-3);color:var(--text-1)}
+  background:none;border:0;transition:background 120ms var(--ease),
+  color 120ms var(--ease)}
+.seg button:hover{color:var(--text-1)}
+.seg button.on,.seg span.on{background:var(--surface-3);color:var(--text-1);
+  box-shadow:var(--shadow-card)}
 
 /* ---- 芯片 ---- */
-.chip{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 10px;
+.chip{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 12px;
   border-radius:15px;border:1px solid var(--stroke-2);background:var(--surface-1);
-  color:var(--text-2);font-size:13px;white-space:nowrap;transition:background
-  120ms var(--ease),border-color 120ms var(--ease)}
-.chip:hover{background:var(--surface-2);color:var(--text-1)}
-.chip.on{background:var(--accent-soft);border-color:transparent;
+  color:var(--text-2);font-size:13px;font-weight:500;white-space:nowrap;
+  transition:background 130ms var(--ease),border-color 130ms var(--ease),
+  color 130ms var(--ease)}
+.chip:hover{background:var(--surface-2);border-color:var(--stroke-3);
+  color:var(--text-1)}
+.chip.on{background:var(--accent-soft);border-color:rgba(61,139,253,.35);
   color:var(--accent-text)}
 .chip b{font-weight:600;color:var(--text-1)}
 .chip.on b{color:inherit}
@@ -92,23 +105,32 @@ img,video{display:block;max-width:100%}
 .chip.on .n{color:inherit;opacity:.75}
 
 /* ---- 输入 ---- */
-.input{height:34px;display:flex;align-items:center;gap:8px;padding:0 12px;
-  border-radius:var(--r-md);background:var(--input-bg);
-  border:1px solid var(--stroke-2);border-bottom-color:var(--stroke-3);
-  color:var(--text-1);font-size:13px;min-width:0}
-.input:focus-within{border-bottom:2px solid var(--accent)}
+.input{height:36px;display:flex;align-items:center;gap:8px;padding:0 12px;
+  border-radius:var(--r-md);background:var(--input-bg);position:relative;
+  border:1px solid var(--stroke-2);color:var(--text-1);font-size:13px;min-width:0;
+  transition:border-color 130ms var(--ease),box-shadow 130ms var(--ease)}
+.input:hover{border-color:var(--stroke-3)}
+.input:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
 /* 只有真正不可编辑时才用灰底，避免"看着像不能改"的误判。 */
 .input:has(input:disabled),.input:has(textarea:disabled),
-.input:has(select:disabled){background:var(--input-disabled-bg);opacity:.7}
-.input input:disabled{color:var(--text-3);cursor:not-allowed}
+.input:has(select:disabled){background:var(--input-disabled-bg);opacity:.7;
+  box-shadow:none}
+.input input:disabled,.input select:disabled{color:var(--text-3);cursor:not-allowed}
 /* input 与 select 共用同一套外观：都是 .input 里的原生控件，
    两处各写一份必然漂移（一边有边框、一边没有）。 */
-.input input,.input select{flex:1;min-width:0;border:0;background:none;
-  outline:none;font-size:13px;color:var(--text-1);font-family:inherit}
-.input select{cursor:pointer;appearance:none}
-.input input::placeholder{color:var(--text-3)}
+.input input,.input select,.input textarea{flex:1;min-width:0;border:0;
+  background:none;outline:none;font-size:13px;color:var(--text-1);font-family:inherit}
+.input select{cursor:pointer;appearance:none;padding-right:18px}
+.input:has(>select)::after{content:"";position:absolute;right:12px;top:50%;
+  width:6px;height:6px;margin-top:-4px;border-right:1.5px solid var(--text-3);
+  border-bottom:1.5px solid var(--text-3);transform:rotate(45deg);
+  pointer-events:none}
+.input input::placeholder,.input textarea::placeholder{color:var(--text-3)}
+.input.textarea-box{height:auto;min-height:68px;padding:8px 12px;
+  align-items:stretch}
 .input .mono{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
-.label{font-size:12px;color:var(--text-2);margin-bottom:6px;display:block}
+.label{font-size:12px;font-weight:500;color:var(--text-2);margin-bottom:6px;
+  display:block}
 textarea.input{height:auto;min-height:64px;align-items:flex-start;padding:8px 12px}
 
 /* ---- 状态标签 ---- */
@@ -132,7 +154,7 @@ textarea.input{height:auto;min-height:64px;align-items:flex-start;padding:8px 12
 
 /* ---- 卡片与分节 ---- */
 .card{background:var(--surface-1);border:1px solid var(--stroke-1);
-  border-radius:var(--r-lg)}
+  border-radius:var(--r-lg);box-shadow:var(--shadow-card)}
 .sec-h{display:flex;align-items:center;gap:8px;margin-bottom:10px;min-width:0}
 .sec-h h2{font-size:14px;font-weight:600;line-height:22px;white-space:nowrap}
 .sec-h .meta{font-size:12px;color:var(--text-3)}
@@ -187,9 +209,12 @@ textarea.input{height:auto;min-height:64px;align-items:flex-start;padding:8px 12
 .feed.dimming .scene{filter:grayscale(.6) brightness(.7)}
 .feed.sel{outline:2px solid var(--accent);outline-offset:-2px}
 .feed .live{display:inline-flex;align-items:center;gap:5px;height:20px;
-  padding:0 7px;border-radius:10px;background:rgba(61,139,253,.85);
+  padding:0 8px;border-radius:10px;background:rgba(61,139,253,.9);
   font-size:11px;font-weight:600;text-shadow:none}
-.feed .live i{width:6px;height:6px;border-radius:50%;background:#fff}
+.feed .live i{width:6px;height:6px;border-radius:50%;background:#fff;
+  animation:pulse-live 1.6s var(--ease) infinite}
+@keyframes pulse-live{0%,100%{opacity:1;transform:scale(1)}
+  50%{opacity:.45;transform:scale(.82)}}
 
 /* 缩略图：画面永远深底，不跟随主题 */
 .thumb{border-radius:var(--r-md);overflow:hidden;position:relative;flex:none;

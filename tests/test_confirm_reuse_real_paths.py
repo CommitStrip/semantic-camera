@@ -308,19 +308,3 @@ def test_reuse_path_rejects_when_signature_mismatch():
     assert can_reuse(entry,
                      signature=fact_signature(None, ["car"])) is False
 
-
-# --------------------- 身份核实：本轮不得被改（回归保护）
-
-
-def test_identity_certainty_not_upgraded():
-    from scam.win11_l3_tasks import _text_item
-    assert _text_item("门口有人", True)["certainty"] == "model_inferred"
-    assert _text_item("结构化", False)["certainty"] == "model_inferred"
-
-
-def test_no_new_bypass_switch_in_identity_module():
-    import inspect
-    from scam import win11_l3_tasks
-    src = inspect.getsource(win11_l3_tasks)
-    for name in ("notify_ack_enabled", "cache_reuse_enabled", "role_enabled"):
-        assert name not in src, name

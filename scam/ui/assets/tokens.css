@@ -9,16 +9,18 @@
   --font: 'Microsoft YaHei UI','Segoe UI','Noto Sans CJK SC',sans-serif;
   --mono: 'Cascadia Mono','Consolas','Noto Sans Mono CJK SC',monospace;
 
-  --bg-app:#0E1013; --bg-app-2:#121519;
-  --surface-1:#15181D; --surface-2:#1B1F25; --surface-3:#232831;
-  --surface-inset:#0B0D10;
+  --bg-app:#0C0E12; --bg-app-2:#12161C;
+  --surface-1:#151920; --surface-2:#1C212A; --surface-3:#252B36;
+  --surface-inset:#090B0E;
+  --surface-scroll:rgba(255,255,255,.14);
+  --surface-scroll-hover:rgba(255,255,255,.26);
   /* 可编辑输入框底色：深色下用内凹色，浅色下必须是白底，否则和禁用态
      的灰底分不出来。禁用态单独用 --input-disabled-bg。 */
   --input-bg:var(--surface-inset);
   --input-disabled-bg:var(--surface-3);
-  --stroke-1:rgba(255,255,255,.06); --stroke-2:rgba(255,255,255,.10);
-  --stroke-3:rgba(255,255,255,.16);
-  --text-1:#E6E8EB; --text-2:#A1A7B0; --text-3:#6B727C;
+  --stroke-1:rgba(255,255,255,.07); --stroke-2:rgba(255,255,255,.12);
+  --stroke-3:rgba(255,255,255,.19);
+  --text-1:#E6E8EB; --text-2:#A3A9B3; --text-3:#6E7682;
   --text-on-accent:#FFFFFF;
 
   --accent:#3D8BFD; --accent-hover:#5A9DFF; --accent-text:#6AABFF;
@@ -31,8 +33,11 @@
   --neutral:#8A929C; --neutral-soft:rgba(138,146,156,.14);
 
   --r-sm:4px; --r-md:6px; --r-lg:8px; --r-xl:12px;
-  --shadow-pop:0 8px 32px rgba(0,0,0,.45),0 0 0 1px var(--stroke-2);
-  --scrim:rgba(5,6,8,.62);
+  --shadow-card:0 1px 2px rgba(0,0,0,.28);
+  --shadow-card-hover:0 6px 18px rgba(0,0,0,.34);
+  --shadow-accent:0 2px 10px rgba(61,139,253,.28);
+  --shadow-pop:0 10px 34px rgba(0,0,0,.50),0 0 0 1px var(--stroke-2);
+  --scrim:rgba(5,6,8,.64);
 
   --rail-w:72px; --titlebar-h:32px; --topbar-h:56px;
   --ease:cubic-bezier(.2,0,0,1);
@@ -41,15 +46,17 @@
 :root[data-theme="light"]{
   color-scheme: light;
 
-  --bg-app:#F3F4F6; --bg-app-2:#EEF0F3;
-  --surface-1:#FFFFFF; --surface-2:#F7F8FA; --surface-3:#EDEFF2;
+  --bg-app:#F2F4F7; --bg-app-2:#EAECEF;
+  --surface-1:#FFFFFF; --surface-2:#F6F8FA; --surface-3:#EBEEF2;
   --surface-inset:#E6E9ED;
+  --surface-scroll:rgba(0,0,0,.16);
+  --surface-scroll-hover:rgba(0,0,0,.28);
   /* 浅色下可编辑输入框用白底 + 边框；灰底只留给禁用态。 */
   --input-bg:#FFFFFF;
   --input-disabled-bg:#E5E7EB;
   --stroke-1:rgba(0,0,0,.06); --stroke-2:rgba(0,0,0,.10);
-  --stroke-3:rgba(0,0,0,.16);
-  --text-1:#1A1D21; --text-2:#5B626B; --text-3:#8C939C;
+  --stroke-3:rgba(0,0,0,.17);
+  --text-1:#181B20; --text-2:#586069; --text-3:#8A919A;
   --text-on-accent:#FFFFFF;
 
   --accent:#0F6CDB; --accent-hover:#0B5CBD; --accent-text:#0F6CDB;
@@ -61,6 +68,9 @@
   --info:#0F6CDB; --info-soft:rgba(15,108,219,.10);
   --neutral:#6B727C; --neutral-soft:rgba(107,114,124,.12);
 
-  --shadow-pop:0 8px 32px rgba(0,0,0,.14),0 0 0 1px var(--stroke-2);
+  --shadow-card:0 1px 2px rgba(16,24,40,.06);
+  --shadow-card-hover:0 6px 16px rgba(16,24,40,.09);
+  --shadow-accent:0 2px 8px rgba(15,108,219,.22);
+  --shadow-pop:0 10px 32px rgba(16,24,40,.14),0 0 0 1px var(--stroke-2);
   --scrim:rgba(5,6,8,.42);
 }

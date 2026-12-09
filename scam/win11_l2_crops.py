@@ -491,5 +491,5 @@ def verify_participant_coverage(records, requests,
                              (cand.obj, request.object_box_norm)):
                 ratio = coverage_ratio(tuple(box), crop_norm)
                 if ratio < min_ratio:
-                    violations.append((record.crop_id, ref.object_id, ratio))
+                    violations.append((record.crop_id, getattr(ref, "object_id", ref), ratio))
     return tuple(violations)

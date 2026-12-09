@@ -22,4 +22,4 @@ def test_missing_ffmpeg_degrades_with_visible_reason(tmp_path, monkeypatch):
 
 def test_legacy_clip_export_module_is_gone():
     assert importlib.util.find_spec("scam.recording") is None
-    import scam.nvr  # noqa: F401  旧入口仍可导入
+    assert importlib.util.find_spec("scam.nvr") is None

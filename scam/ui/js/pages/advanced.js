@@ -29,7 +29,8 @@ const GROUPS = [
     ['tasks', 'navTasks', 'history'],
     ['audit', 'navAudit', 'scroll-text'],
     ['debug', 'navDebug', 'bug'],
-    ['legacy', 'navLegacy', 'database'],
+    // 旧版数据页已移除：这个产品从未上线过旧版，界面里列"旧版记录"
+    // 只会让人以为存在历史包袱。后端接口保留给排查用，界面不再暴露。
   ] },
 ];
 
@@ -57,7 +58,13 @@ function groupOf(key) {
  */
 function groupTabs(current) {
   const tabs = h('div.tabs.adv-tabs', { 'data-testid': 'advanced-nav' });
-  for (const group of GROUPS) {
+  GROUPS.forEach((group, idx) => {
+    if (idx > 0) {
+      tabs.appendChild(h('span', {
+        style: { width: '1px', height: '16px', background: 'var(--border-subtle)',
+          margin: '0 4px', alignSelf: 'center' },
+      }));
+    }
     for (const [key, labelKey, iconName] of group.items) {
       tabs.appendChild(h('button', {
         type: 'button',
@@ -66,7 +73,7 @@ function groupTabs(current) {
         onclick: () => ctxRef.navigate(`#/advanced/${key}`),
       }, icon(iconName, 'sm'), h('span', { text: t(`advanced.${labelKey}`) })));
     }
-  }
+  });
   return tabs;
 }
 
@@ -283,7 +290,8 @@ function modelsSection({ embedded = false } = {}) {
 }
 
 function renderRegistered(card, payload) {
-  const models = (payload && payload.models) || [];
+  const models = ((payload && payload.models) || [])
+    .filter((m) => m && (m.installed === true || m.selected === true || m.location === 'cloud'));
   if (!models.length) {
     card.replaceChildren(emptyState({
       icon: 'cpu', title: t('advanced.modelsEmpty'),
@@ -621,43 +629,8 @@ function debugSection() {
   return wrap;
 }
 
-function legacySection() {
-  const wrap = h('div.adv');
-  wrap.appendChild(noteBar());
-  const section = h('section');
-  section.appendChild(h('div.sec-h', null,
-    h('h2', { text: t('advanced.legacyTitle') }),
-    h('span.meta', { text: t('advanced.legacyNote') })));
-  const grid = h('div.legacy-grid');
-  section.appendChild(grid);
-  const card = (title, value, detail) => h('div.card.legacy-card', null,
-    h('div.t', { text: title }),
-    h('div.n', { text: value === null || value === undefined
-      ? t('common.dash') : String(value) }),
-    h('div.d', { text: detail }));
-  api.legacyReview().then((payload) => {
-    grid.appendChild(card(t('advanced.legacyReview'),
-      (payload && payload.segments || []).length,
-      t('advanced.legacyNote')));
-  }).catch(() => {
-    grid.appendChild(card(t('advanced.legacyReview'), null, t('common.unavailable')));
-  });
-  api.legacyPatterns().then((payload) => {
-    const list = (payload && (payload.patterns || payload.entries)) || [];
-    grid.appendChild(card(t('advanced.legacyPatterns'), list.length,
-      t('advanced.legacyNote')));
-  }).catch(() => {
-    grid.appendChild(card(t('advanced.legacyPatterns'), null, t('common.unavailable')));
-  });
-  api.legacyEvents().then((payload) => {
-    grid.appendChild(card(t('advanced.legacyEvents'),
-      (payload && payload.events || []).length, t('advanced.legacyNote')));
-  }).catch(() => {
-    grid.appendChild(card(t('advanced.legacyEvents'), null, t('common.unavailable')));
-  });
-  wrap.appendChild(section);
-  return wrap;
-}
+// 旧版数据页已整体移除：这个产品从未上线过旧版，界面上列"旧版记录"
+// 只会让人以为存在历史包袱。后端接口保留给排查用，界面不再暴露。
 
 const RENDERERS = {
   status: statusSection,
@@ -667,7 +640,7 @@ const RENDERERS = {
   tasks: tasksSection,
   audit: auditSection,
   debug: debugSection,
-  legacy: legacySection,
+
 };
 
 export async function mount(view, ctx) {

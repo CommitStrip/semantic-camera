@@ -223,7 +223,12 @@ class EnhancementPipeline:
             attempt.finish(True, "disabled")
             return summarize_l2((), labels=labels, status="disabled",
                                 detail="no_l2_runner")
-        if not labels:
+        capability = self._l2_capability()
+        requires_boxes = (
+            capability.get("requires_boxes", True)
+            if isinstance(capability, dict) else True
+        )
+        if requires_boxes and not labels:
             # 没有对象就没有关系可言：直接进 L3，不空跑一次模型。
             attempt.finish(True, "skipped_no_boxes")
             return summarize_l2((), labels=labels, status="skipped_no_boxes",
@@ -239,10 +244,8 @@ class EnhancementPipeline:
         # 第 79 轮：回退来源的帧序号与它的 boxed_source 一并进摘要。
         _box_origin_seq = context.get("l1_box_origin_seq")
         _box_origin_boxed = context.get("l1_box_origin_boxed_source")
-        # 只有**明确给了框**时才据此判定"关系对不足"。测试与旧调用方可能只给
-        # labels 不给框（框是 2026-11-14 起才由 L1 一并带来的），此时不擅自
-        # 改变既有语义——仍交给 runner，由适配器自己按真实框数决定。
-        if boxes and len(boxes) < 2:
+        # 只有**明确给了框**时才据此判定"关系对不足"（如 Unlimited-SVG 等无需框的后端跳过）。
+        if requires_boxes and boxes and len(boxes) < 2:
             # 少于两个对象**不存在关系对**：模型从未被调用。这不是"跑过了、
             # 没有关系"（那是 empty），必须记成"输入不适用"，否则读记录的人
             # 会以为关系模型判断过"它们之间没有关系"（2026-11-15 实测该混淆）。
@@ -257,9 +260,8 @@ class EnhancementPipeline:
         # 调用它没有意义——它会给出不可信的三元组，或干脆空返回，后者会被误读成
         # "推理后无关系"。这里改为显式 `skipped_unsupported`：能力不支持，不是没关系。
         # 注意：只要有一个 person，就照旧调用（人物之间的关系仍然成立）。
-        capability = self._l2_capability()
         trained = capability.get("trained_classes") if capability else None
-        if isinstance(trained, (list, tuple)) and trained:
+        if requires_boxes and isinstance(trained, (list, tuple)) and trained:
             present = {str(name).split("×")[0] for name in labels}
             if not (present & set(trained)):
                 attempt.finish(True, "skipped_unsupported")
@@ -313,6 +315,18 @@ class EnhancementPipeline:
         _scope.setdefault("n_boxes", len(boxes))
         _scope.setdefault("box_origin_seq", _box_origin_seq)
         _scope.setdefault("box_origin_boxed_source", _box_origin_boxed)
+        svg_struct = context.get("l2_svg_structure")
+        if svg_struct is not None:
+            summary = summarize_l2(
+                relations,
+                labels=labels,
+                status="ok",
+                detail="svg_regions=%d" % (len(svg_struct.get("regions") or ()),),
+                elapsed_ms=_ms_since(started),
+                scope=_scope,
+            )
+            attempt.finish(True, "svg_regions=%d" % (len(svg_struct.get("regions") or ()),))
+            return summary
         summary = summarize_l2(relations, labels=labels,
                                elapsed_ms=_ms_since(started),
                                scope=_scope)

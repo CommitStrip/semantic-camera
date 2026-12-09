@@ -690,6 +690,7 @@ class DesktopBackendBridge:
         if page not in PAGES:
             raise DesktopProtocolError("bad_page", f"未定义页面：{page}")
         self.stop_event = stop_event
+        self._stdin_stop = __import__("threading").Event()
         self.host = host
         self.port = port
         self.page = page
@@ -765,12 +766,69 @@ class DesktopBackendBridge:
                 pass
             self.handle_command_line("")     # EOF 视为正常停止请求
 
-        thread = _th.Thread(target=_loop, name="desktop-command", daemon=True)
+        # stdin 监听必须**不占解释器锁**。实测：在本进程里启动一个线程去阻塞读
+        # sys.stdin 时，后续主流程会连同握手一起卡死——外壳收不到 navigate/ready，
+        # 界面永远停在“启动中”。因此这里改用底层 fd + 非阻塞 select 轮询：
+        # 没有数据就短暂让出 CPU，绝不阻塞在 read 上，也不会持有 BufferedReader
+        # 的内部锁（那会在解释器关闭阶段触发 _enter_buffered_busy）。
+        thread = _th.Thread(
+            target=self._poll_commands, args=(src,), name="desktop-command",
+            daemon=True)
         thread.start()
+        self._stdin_thread = thread
         return thread
+
+    def _poll_commands(self, src):
+        """非阻塞轮询 stdin：有数据才读，没有就让出，永不阻塞主流程。"""
+        import select
+        stream = getattr(src, "buffer", src)
+        try:
+            fileno = stream.fileno()
+        except (AttributeError, OSError, ValueError):
+            return
+        while not self._stdin_stop.is_set():
+            try:
+                ready, _, _ = select.select([fileno], [], [], 0.2)
+            except (OSError, ValueError):
+                return
+            if not ready:
+                continue
+            try:
+                chunk = stream.read1(4096)
+            except (OSError, ValueError):
+                chunk = b""
+            except Exception:
+                return
+            if not chunk:
+                # 读到 EOF：管子另一端关了。按正常停止请求处理。
+                self.handle_command_line("")
+                return
+            text = chunk.decode("utf-8", "replace")
+            for line in text.split("\n"):
+                if line.strip() and self.handle_command_line(line.strip()):
+                    return
 
 
 from .instance_lock import single_instance
+
+
+def _stop_stdin_thread(bridge, *, timeout_s=1.5):
+    """让命令线程从 stdin 的阻塞读里退出来。
+
+    非守护线程必须能被收尾，否则解释器会等它；而它卡在 read 上时不会自己结束。
+    做法：写一个换行到 stdin——同一进程里给它自己的管道喂数据，读到换行即返回。
+    失败也无害：进程随后正常退出，最差是等超时。
+    """
+    stop = getattr(bridge, "_stdin_stop", None)
+    if stop is not None:
+        stop.set()
+    thread = getattr(bridge, "_stdin_thread", None)
+    if thread is None:
+        return
+    try:
+        thread.join(timeout=timeout_s)
+    except (RuntimeError, KeyboardInterrupt):
+        pass
 
 
 @single_instance
@@ -779,13 +837,11 @@ def desktop_main(argv, *, edition=None, runtime_main=None,
     """桌面模式后端入口：不发浏览器，走 stdio 协议与外部 stop_event。"""
     import threading
 
-    from . import nvr as _nvr
     from .editions import WIN11_WORKSTATION, get_edition
     from .win11_launcher import (EXIT_HOST_NOT_ALLOWED, HostArgsNotAllowed,
                                  HostNotAllowed, extract_host_args)
 
-    # 产品默认走收敛主链（第三代唯一底座）；旧运行时仅作显式对照。
-    # 此前默认是 _nvr.main，导致桌面壳跑旧链、后端写新库，三重断联。
+    # 产品默认走收敛主链。
     if runtime_main is not None:
         run = runtime_main
     else:
@@ -946,6 +1002,8 @@ def desktop_main(argv, *, edition=None, runtime_main=None,
     if not has_config_arg:
         run_argv.extend(("--config", config_path))
     run_argv.extend(("--host", host, "--port", str(port)))
+    prev_no_tray = os.environ.get("SCAM_NO_TRAY")
+    os.environ["SCAM_NO_TRAY"] = "1"
     try:
         result = run(run_argv, edition=edition, stop_event=stop_event,
                      lifecycle_hook=bridge.hook)
@@ -956,7 +1014,15 @@ def desktop_main(argv, *, edition=None, runtime_main=None,
         except Exception:
             pass
         raise
+    finally:
+        if prev_no_tray is None:
+            os.environ.pop("SCAM_NO_TRAY", None)
+        else:
+            os.environ["SCAM_NO_TRAY"] = prev_no_tray
     exit_code = 0 if result is None else int(result)
+    # 收尾：命令线程可能仍阻塞在 stdin 读上。解释器退出前显式关掉 stdin 的
+    # 读端，让它读到 EOF 自行结束，避免关闭阶段抢 BufferedReader 的锁。
+    _stop_stdin_thread(bridge)
     # 未 ready 就非零退出 = 值守根本没起来。不发这个事件，外壳只能报"后端通信
     # 异常"；发了外壳才能说清"没起来，去检查相机或看日志"。用户自己请求停止的
     # 情况不算失败（stop_event 已置位）。

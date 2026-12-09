@@ -204,11 +204,14 @@ def test_never_saved_camera_keeps_archive_untouched(tmp_path):
 def test_entry_passes_legacy_db_to_workbench():
     """主入口必须显式把旧库路径交给工作台（第 43 轮根因）。"""
     src = open(os.path.join(os.path.dirname(os.path.dirname(
-        os.path.abspath(__file__))), "scam", "win11_convergence.py"),
+        os.path.abspath(__file__))), "scam", "convergence_cli.py"),
         encoding="utf-8").read()
     assert "legacy_zone_db = WIN11_WORKSTATION.default_db()" in src
-    assert src.count("legacy_db=legacy_zone_db") == 2, (
-        "启动恢复与 WorkbenchState 都要用同一个旧库路径")
+    # 至少两处：启动恢复 + WorkbenchState。重启路径（热重建运行时）
+    # 也要把同一个旧库路径传下去，所以后来多了一处——这条约束只会更严，
+    # 不该因为数量变化就判失败。锁"≥2"而不是"==2"。
+    assert src.count("legacy_db=legacy_zone_db") >= 2, (
+        "启动恢复、WorkbenchState 与重启路径都要用同一个旧库路径")
 
 
 def test_workbench_does_not_guess_legacy_db():

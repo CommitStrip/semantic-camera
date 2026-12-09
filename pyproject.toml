@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "scam"
-version = "0.1.0"
+version = "0.2.0"
 description = "语义摄像头 —— Windows 11 上的场所语义值守层（唯一上游：VUS）"
 requires-python = ">=3.10"
 dependencies = [
@@ -25,7 +25,6 @@ dev = ["pytest"]
 [project.scripts]
 scam-win11 = "scam.win11:main"
 scam-win11-preflight = "scam.win11_acceptance:main"
-scam-win11-r3-acceptance = "scam.win11_r3_acceptance:main"
 
 [tool.setuptools.packages.find]
 include = ["scam*"]

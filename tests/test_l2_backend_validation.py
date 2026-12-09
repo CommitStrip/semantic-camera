@@ -114,7 +114,7 @@ def test_explicit_enable_still_assembles_relsgg():
     """显式开启仍装配 relsgg（默认关闭未被误扩成"关死"）。"""
     from scam import win11_convergence as wc
     runner = wc._build_l2_runner(_venue(l2={'enabled': True}))
-    assert getattr(runner, 'backend_kind', None) == 'relsgg'
+    assert getattr(runner, 'backend_kind', None) == 'unlimited-svg'
 
 
 def test_default_config_does_not_assemble():
@@ -132,6 +132,7 @@ def test_explicit_relsgg_still_works():
     from scam import win11_convergence as wc
     runner = wc._build_l2_runner(_venue(l2={'enabled': True,
                                             'backend': 'relsgg'}))
+    # 显式指定 relsgg 时仍走 relsgg：默认值改了，显式选择不能被覆盖。
     assert getattr(runner, 'backend_kind', None) == 'relsgg'
 
 

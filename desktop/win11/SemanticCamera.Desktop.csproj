@@ -13,6 +13,10 @@
     <ApplicationIcon>..\..\packaging\windows\semantic-camera.ico</ApplicationIcon>
     <AssemblyName>SemanticCamera.Desktop</AssemblyName>
     <RootNamespace>SemanticCamera.Desktop</RootNamespace>
+    <AssemblyTitle>语义摄像头</AssemblyTitle>
+    <Product>语义摄像头</Product>
+    <Company>SemanticCamera</Company>
+    <FileDescription>语义摄像头</FileDescription>
     <Version>0.0.0</Version>
     <!-- 版本号由构建期以 -p:Version=<pyproject version> 显式传入 -->
   </PropertyGroup>

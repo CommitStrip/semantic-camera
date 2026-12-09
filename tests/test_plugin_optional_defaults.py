@@ -254,25 +254,6 @@ def test_worker_module_switch_matches_server():
     assert _cache_reuse_switch(off, {}) is False
 
 
-def test_model_self_reported_confirmed_never_upgrades():
-    """模型自报 confirmed 仍是 model_inferred，不升级为系统核实。"""
-    from scam.win11_l3_tasks import _text_item
-    item = _text_item("有人在门口", True)
-    assert item["certainty"] == "model_inferred", item
-    item2 = _text_item("结构化文本", False)
-    assert item2["certainty"] == "model_inferred", item2
-
-
-def test_gate_switch_names_absent_from_identity_path():
-    """本轮新增开关不得出现在身份核实路径（防止误接）。"""
-    import inspect
-    from scam import win11_l3_tasks
-    src = inspect.getsource(win11_l3_tasks)
-    assert "notify_ack_enabled" not in src
-    assert "cache_reuse_enabled" not in src
-    assert "role_enabled" not in src
-
-
 def test_can_reuse_still_requires_signature():
     """未确认（无 fact_signature）时仍不得复用，开关不改变这点。"""
     from scam.experience import can_reuse

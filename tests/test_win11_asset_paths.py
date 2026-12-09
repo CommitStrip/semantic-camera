@@ -83,13 +83,6 @@ def test_real_desktop_setup_receives_bundled_model_prefill(tmp_path,monkeypatch)
     assert not (tmp_path/'unsaved').exists()
 
 
-def test_nvr_actual_config_reader_uses_explicit_asset_root(tmp_path):
-    from scam.nvr import _load_json
-    p=tmp_path/'example.json';p.write_text(json.dumps(venue()),encoding='utf-8')
-    actual=_load_json(p)
-    assert actual['l2']['checkpoint']==str(tmp_path/'assets/ra/model.pth')
-
-
 def test_frozen_nested_backend_resolves_standard_install_root(tmp_path,monkeypatch):
     import sys
     from scam.config import resolve_venue_asset_paths

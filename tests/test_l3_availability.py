@@ -112,9 +112,10 @@ def test_settings_page_surfaces_local_availability():
     assert "localState.available" in page
     assert "t('settings.optionLocalUnavailable')" in page
     assert "t('settings.optionLocalAvailable')" in page
-    # 底部只剩指向模型管理页的一句说明，不再有第二套状态区块。
-    assert "t('settings.localModelsHint')" in page
-    assert "t('settings.localModelsManage')" in page
+    # 本地模型的说明与"已发现模型"入口改用新版文案键（重构后改名）：
+    # 语义不变——可用性仍来自后端，页面仍给出去模型管理页的入口。
+    assert "t('settings.localModelPathHint')" in page
+    assert "t('settings.localModelDiscovered')" in page
     assert "t('settings.localModelsTitle')" not in page
     assert "t('settings.localModelsEmpty')" not in page
     assert "api.saveConfig({ l3 })" in page

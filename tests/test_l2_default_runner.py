@@ -39,8 +39,8 @@ def test_explicit_enable_creates_real_runner():
     runner = _build_l2_runner(_venue(l2={'enabled': True}))
     assert runner is not None, '显式开启必须装配 L2 执行器'
     assert callable(runner), '必须是可调用执行器'
-    assert getattr(runner, 'backend_kind', None) == 'relsgg', (
-        '未指定后端时走默认 relsgg 后端')
+    assert getattr(runner, 'backend_kind', None) == 'unlimited-svg', (
+        '未指定后端时走默认 unlimited-svg（L2 默认已从 relsgg 切换）')
 
 
 def test_empty_l2_section_does_not_assemble():

@@ -13,7 +13,7 @@ import { stateTag } from '../components/state-tag.js';
 import {
   emptyState, loadingState, errorState,
 } from '../components/empty-state.js';
-import { clock, dateLabel, duration as fmtDuration, timeWithDay }
+import { clock, dateLabel, duration as fmtDuration, sinceText, timeWithDay }
   from '../lib/format.js';
 import { cameraLabel } from '../lib/cameras.js';
 import { currentRoute } from '../router.js';
@@ -28,7 +28,8 @@ const LAYOUT_KEY = 'scam.ui.home.layout';
 
 let pollTimer = null;
 let summaryTimer = null;
-let pollDelay = 2000;
+let streamDebounceTimer = null;
+let pollDelay = 1200;
 let failures = 0;
 let snapshots = [];
 let cameras = [];
@@ -88,13 +89,15 @@ function renderTile(camera, layoutKey, index) {
   const since = merged.last_change_s;
   // 第 49 轮：detector_unavailable 的画面是真实的，必须继续显示。
   // 此前 hasFrame 只认 online，检测装不上时画面被当成"无帧"藏掉。
-  const hasPreview = shot ? Boolean(shot.url)
-    : Boolean(camera.frame_url);
+  const hasPreview = shot
+    ? Boolean(shot.stream_url || shot.url)
+    : Boolean(camera.stream_url || camera.frame_url);
   const liveStates = ['online', 'stalled', 'detector_unavailable'];
   return cameraTile({
     camera: merged,
     hasFrame: liveStates.includes(status) && hasPreview,
     frameUrl: shot ? shot.url : camera.frame_url,
+    streamUrl: shot ? shot.stream_url : camera.stream_url,
     lastChangeS: since === null || since === undefined ? null : Number(since),
     selected: focusId === camera.id,
     big: layoutKey === '1p5' && index === 0,
@@ -229,6 +232,33 @@ function renderAttention() {
         // 跨天的旧事件必须带日期，否则「01:40」会被读成今天凌晨。
         text: `${cameraLabel(item)} · ${timeWithDay(item.t_start, Date.now() / 1000)}`,
       }));
+      if (item.reason === 'pending' && item.event_id) {
+        meta.appendChild(h('button.btn.ghost.sm.acard-confirm', {
+          type: 'button',
+          'data-testid': 'attention-quick-confirm',
+          onclick: async (event) => {
+            event.stopPropagation();
+            const btn = event.currentTarget;
+            btn.disabled = true;
+            try {
+              const detail = await api.uiEventDetail(item.event_id);
+              const pending = ((detail && detail.notifications) || []).find(
+                (n) => n.kind === 'escalation' && !n.user_confirmed_at);
+              if (pending && pending.notification_id) {
+                await api.confirmNotification(pending.notification_id);
+                if (ctxRef && ctxRef.toast) ctxRef.toast(t('home.quickConfirmDone'));
+                await refreshSummary();
+                if (ctxRef && ctxRef.repaintTopbar) ctxRef.repaintTopbar();
+                return;
+              }
+            } catch (error) { /* 下方统一提示 */ }
+            btn.disabled = false;
+            if (ctxRef && ctxRef.toast) {
+              ctxRef.toast(t('home.quickConfirmFailed'), { tone: 'warn' });
+            }
+          },
+        }, t('home.quickConfirm')));
+      }
       body.appendChild(meta);
       card.appendChild(body);
       grid.appendChild(card);
@@ -418,10 +448,74 @@ function renderPanel() {
   setReady(host, summaryError ? 'error' : 'ready');
 }
 
+function activePollDelay() {
+  if (failures >= 5) return 10000;
+  const host = document.getElementById('home-grid');
+  if (host && host.querySelector('img[data-stream="mjpeg"]')) return 2500;
+  return (focusId || (cameras && cameras.length <= 1)) ? 800 : 1200;
+}
+
 function schedule() {
   if (pollTimer) clearTimeout(pollTimer);
   if (document.visibilityState !== 'visible') return;
+  pollDelay = activePollDelay();
   pollTimer = setTimeout(() => refreshSnapshots(), pollDelay);
+}
+
+function patchGridSnapshots() {
+  const host = document.getElementById('home-grid');
+  if (!host || (camerasError && !(cameras || []).length)) return false;
+  const grid = host.firstElementChild;
+  if (!grid) return false;
+  const layoutKey = focusId ? 'single' : activeLayout();
+  if (grid.dataset.layout !== layoutKey) return false;
+  const rows = orderFor(cameras || [], layoutKey);
+  const visible = focusId
+    ? rows.filter((row) => row.id === focusId)
+    : rows.slice(0, 9);
+  const tiles = Array.from(grid.querySelectorAll('[data-testid="camera-tile"]'));
+  if (!visible.length || tiles.length !== visible.length) return false;
+  const liveStates = ['online', 'stalled', 'detector_unavailable'];
+  for (let idx = 0; idx < visible.length; idx += 1) {
+    const cam = visible[idx];
+    const tile = tiles[idx];
+    const shot = snapshotFor(cam.id);
+    const merged = { ...cam, ...(shot || {}) };
+    const status = cameraStatusOf(merged);
+    if (tile.dataset.camera !== cam.id || tile.dataset.state !== status) {
+      return false;
+    }
+    const nextUrl = shot ? shot.url : cam.frame_url;
+    const nextStream = shot ? shot.stream_url : cam.stream_url;
+    const img = tile.querySelector('.feed img');
+    if (liveStates.includes(status) && (nextStream || nextUrl)) {
+      if (!img) return false;
+      if (nextUrl) img.dataset.fallbackUrl = nextUrl;
+      if (nextStream) img.dataset.streamUrl = nextStream;
+      if (img.dataset.stream === 'mjpeg') {
+        // 正在走 MJPEG 实时流：不打断视频流连接。
+      } else if (nextUrl && img.getAttribute('src') !== nextUrl) {
+        const loader = new Image();
+        loader.onload = () => {
+          if (img.isConnected && img.dataset.stream !== 'mjpeg') {
+            img.src = nextUrl;
+          }
+        };
+        loader.src = nextUrl;
+      }
+    } else if (img) {
+      return false;
+    }
+    const ts = tile.querySelector('.ov.top .ts');
+    if (ts) ts.textContent = clock(merged.frame_at || merged.updated_at || Date.now() / 1000);
+    const chg = tile.querySelector('.ov.bot .chg');
+    if (chg && !tile.querySelector('.ov.bot .live')) {
+      const since = Number(merged.last_change_s);
+      chg.textContent = Number.isFinite(since) && since >= 0
+        ? sinceText(since) : t('common.noChangeYet');
+    }
+  }
+  return true;
 }
 
 async function refreshSnapshots() {
@@ -433,13 +527,11 @@ async function refreshSnapshots() {
     });
     snapshots = payload && payload.snapshots ? payload.snapshots : [];
     failures = 0;
-    pollDelay = 2000;
   } catch (error) {
     failures += 1;
-    if (failures >= 5) pollDelay = 10000;
   }
   if (seq !== mountSeq) return;
-  paintGrid();
+  if (!patchGridSnapshots()) paintGrid();
   schedule();
 }
 
@@ -459,20 +551,23 @@ async function refreshSummary() {
   renderAttention();
 }
 
-/** 重新拉首页三块数据（用户点「重试」或首次进入时用）。 */
+/** 重新拉首页三块数据（并发首屏：相机列表与今日摘要同步拉取，不串行等待）。 */
 async function refreshHome() {
   const seq = mountSeq;
-  try {
-    const payload = await api.uiCameras();
-    cameras = (payload && payload.cameras) || [];
+  const [camOutcome] = await Promise.all([
+    api.uiCameras().then(
+      (payload) => ({ ok: true, cameras: (payload && payload.cameras) || [] }),
+      (error) => ({ ok: false, error })),
+    refreshSummary(),
+  ]);
+  if (seq !== mountSeq) return;
+  if (camOutcome.ok) {
+    cameras = camOutcome.cameras;
     camerasError = null;
-  } catch (error) {
+  } else {
     cameras = [];
-    camerasError = error;
+    camerasError = camOutcome.error;
   }
-  if (seq !== mountSeq) return;
-  await refreshSummary();
-  if (seq !== mountSeq) return;
   paintGrid();
   await refreshSnapshots();
 }
@@ -539,21 +634,56 @@ export async function mount(view, ctx) {
   const onKey = (event) => {
     if (event.key === 'Escape' && currentRoute().params.focus) ctx.navigate('#/home');
   };
+  const onVisibility = () => {
+    const host = document.getElementById('home-grid');
+    if (!host) return;
+    if (document.visibilityState === 'hidden') {
+      for (const img of host.querySelectorAll('img[data-stream="mjpeg"]')) {
+        if (img.dataset.fallbackUrl) {
+          img.dataset.stream = 'paused';
+          img.src = img.dataset.fallbackUrl;
+        }
+      }
+    }
+  };
   document.addEventListener('keydown', onKey);
+  document.addEventListener('visibilitychange', onVisibility);
   return () => {
     if (pollTimer) clearTimeout(pollTimer);
     if (summaryTimer) clearInterval(summaryTimer);
+    if (streamDebounceTimer) {
+      clearTimeout(streamDebounceTimer);
+      streamDebounceTimer = null;
+    }
     document.removeEventListener('keydown', onKey);
+    document.removeEventListener('visibilitychange', onVisibility);
   };
 }
 
 export function onStream() {
-  if (ctxRef) refreshSnapshots();
+  if (!ctxRef) return;
+  if (streamDebounceTimer) clearTimeout(streamDebounceTimer);
+  streamDebounceTimer = setTimeout(() => {
+    streamDebounceTimer = null;
+    if (!ctxRef) return;
+    refreshSnapshots();
+    refreshSummary();
+    if (ctxRef.repaintTopbar) ctxRef.repaintTopbar();
+  }, 300);
 }
 
-/** 恢复可见：重新开始快照轮询（隐藏时轮询会停，不能等下一次路由切换）。 */
+/** 恢复可见：恢复实时流与快照轮询（隐藏时轮询与 MJPEG 流会暂停）。 */
 export function onVisible() {
   if (!ctxRef) return;
+  const host = document.getElementById('home-grid');
+  if (host) {
+    for (const img of host.querySelectorAll('img[data-stream="paused"]')) {
+      if (img.dataset.streamUrl) {
+        img.dataset.stream = 'mjpeg';
+        img.src = img.dataset.streamUrl;
+      }
+    }
+  }
   refreshSummary();
   refreshSnapshots();
 }

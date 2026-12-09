@@ -228,15 +228,36 @@ def report_error(code, *, diagnostics_path=None):
 
 
 def bundled_model_path():
-    """发行包随附模型的绝对路径；不存在则返回 None（绝不猜路径）。
+    """随包检测模型的绝对路径；找不到返回 None（绝不猜路径）。
 
-    one-dir 布局：模型放在可执行文件同级的 models/ 下；源码运行时自然不存在。
+    两种运行形态都要覆盖：
+      · 发行包（one-dir / frozen）：模型在可执行文件同级的 models/ 下；
+      · 源码直接跑（python -m scam.win11）：sys.executable 是 **python.exe**，
+        同级目录里当然没有模型——此前只看这一处，源码模式下永远报"没有
+        随包模型"，向导于是默认勾上「只预览不提醒」，检测等于出厂关闭。
+    源码形态改用模块自身位置定位仓库根，与 detector_factory 的候选口径一致。
     """
-    base = getattr(sys, "_MEIPASS", None) or os.path.dirname(
-        os.path.abspath(sys.executable))
     from .model_registry import bundled_detector_path
-    candidate = str(bundled_detector_path(base))
-    return candidate if os.path.isfile(candidate) else None
+    candidates = []
+    frozen_base = getattr(sys, "_MEIPASS", None)
+    if frozen_base:
+        candidates.append(frozen_base)
+    candidates.append(os.path.dirname(os.path.abspath(sys.executable)))
+    # 源码运行：仓库根 = 本文件上一级目录的上一级（scam/ 的父目录）。
+    candidates.append(os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__))))
+    seen = set()
+    for base in candidates:
+        if not base or base in seen:
+            continue
+        seen.add(base)
+        try:
+            candidate = str(bundled_detector_path(base))
+        except Exception:  # noqa: BLE001
+            continue
+        if os.path.isfile(candidate):
+            return candidate
+    return None
 
 
 def build_parser():

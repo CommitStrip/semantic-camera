@@ -160,7 +160,7 @@ def test_bounded_caches():
     assert cache.get('a') == 1
     cache['c'] = 1
     assert list(cache) == ['a', 'c']
-    text = Path('scam/win11_l2_runtime.py').read_text(encoding='utf-8')
+    text = Path('scam/frame_ring.py').read_text(encoding='utf-8')
     assert 'deque(maxlen=' in text
 
 
