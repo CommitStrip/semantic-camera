@@ -753,6 +753,20 @@ class DesktopBackendBridge:
         import threading as _th
         src = stream if stream is not None else sys.stdin
 
+        if sys.platform == "win32":
+            # Windows 上不能用 select 等 stdin：select 只支持套接字，对管道会直接
+            # 抛 WSAStartup 失败。而普通线程里 read 会持有 BufferedReader 的内部
+            # 锁，既让主流程发不出握手（外壳永远停在"启动中"），又会让解释器退出
+            # 阶段崩在 _enter_buffered_busy 上。
+            # PeekNamedPipe 做非阻塞可用性检查 + os.read 取字节：两者都绕开
+            # BufferedReader，不占锁；没数据就短睡，绝不空转失败。
+            thread = _th.Thread(
+                target=self._poll_commands, args=(src,),
+                name="desktop-command", daemon=True)
+            thread.start()
+            self._stdin_thread = thread
+            return thread
+
         def _loop():
             try:
                 for text, truncated in _read_bounded_lines(src):
@@ -779,20 +793,58 @@ class DesktopBackendBridge:
         return thread
 
     def _poll_commands(self, src):
-        """非阻塞轮询 stdin：有数据才读，没有就让出，永不阻塞主流程。"""
-        import select
+        """Windows 下的命令循环：PeekNamedPipe 非阻塞检查 + os.read 取字节。
+
+        为什么不用 select：win32 的 select 只接收套接字，对管道
+        会直接报 WSAStartup 失败——那会让整个监听静默退出，
+        外壳的 stop 命令再也送不进来，后端就成了占着锁的僵尸进程。
+        """
+        import ctypes
+        from ctypes import wintypes
+        import msvcrt
+        import time as _time
         stream = getattr(src, "buffer", src)
         try:
             fileno = stream.fileno()
         except (AttributeError, OSError, ValueError):
             return
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.PeekNamedPipe.argtypes = [
+            wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD,
+            ctypes.c_void_p, ctypes.POINTER(wintypes.DWORD),
+            ctypes.POINTER(wintypes.DWORD)]
+        kernel32.PeekNamedPipe.restype = wintypes.BOOL
+        try:
+            handle = msvcrt.get_osfhandle(fileno)
+        except OSError:
+            return
+        available = wintypes.DWORD(0)
+        left = wintypes.DWORD(0)
+        pending = ""
         while not self._stdin_stop.is_set():
-            try:
-                ready, _, _ = select.select([fileno], [], [], 0.2)
-            except (OSError, ValueError):
+            ok = kernel32.PeekNamedPipe(
+                handle, None, 0, None,
+                ctypes.byref(available), ctypes.byref(left))
+            if not ok:
+                # 句柄不再可用（外壳已退出/管道关闭）：等同 EOF。
+                self.handle_command_line("")
                 return
-            if not ready:
+            if available.value <= 0:
+                _time.sleep(0.1)
                 continue
+            try:
+                chunk = os.read(fileno, int(available.value))
+            except (OSError, ValueError):
+                self.handle_command_line("")
+                return
+            if not chunk:
+                self.handle_command_line("")
+                return
+            pending += chunk.decode("utf-8", "replace")
+            while "\n" in pending:
+                line, pending = pending.split("\n", 1)
+                if line.strip() and self.handle_command_line(line.strip()):
+                    return
             try:
                 chunk = stream.read1(4096)
             except (OSError, ValueError):
