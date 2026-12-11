@@ -11,7 +11,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
         self.session = session
 
         let config = WKWebViewConfiguration()
-        config.websiteDataStore = .nonPersistent()
+        config.websiteDataStore = .default()
         self.webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 1280, height: 820), configuration: config)
 
         let window = NSWindow(
