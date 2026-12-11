@@ -75,8 +75,11 @@ final class BackendSession {
         var env = ProcessInfo.processInfo.environment
         env["PYTHONUTF8"] = "1"
         env["PYTHONIOENCODING"] = "utf-8"
+        let exeDir = (CommandLine.arguments[0] as NSString).deletingLastPathComponent
+        let bundledBackend = (exeDir as NSString).appendingPathComponent("../Resources/backend/semantic-camera-backend")
         let appExe = Bundle.main.executablePath ?? CommandLine.arguments[0]
-        if FileManager.default.isExecutableFile(atPath: appExe) {
+        if FileManager.default.isExecutableFile(atPath: bundledBackend),
+           FileManager.default.isExecutableFile(atPath: appExe) {
             env["SEMANTIC_CAMERA_APP_PATH"] = appExe
         }
         proc.environment = env
