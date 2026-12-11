@@ -1,5 +1,6 @@
 """Data-directory scoped instance ownership and bound endpoint publication."""
 from contextvars import ContextVar
+import errno
 from functools import wraps
 import json
 import os
@@ -142,7 +143,7 @@ def single_instance(fn):
     @wraps(fn)
     def guarded(argv=None, *args, **kwargs):
         tokens = list(sys.argv[1:] if argv is None else argv)
-        if (sys.platform != 'win32' or '--help' in tokens or '-h' in tokens
+        if (sys.platform not in ('win32', 'darwin') or '--help' in tokens or '-h' in tokens
                 or _active.get() is not None):
             return fn(argv, *args, **kwargs)
         try:
@@ -177,11 +178,16 @@ def single_instance(fn):
     return guarded
 
 
+_BIND_DENIED_CODES = {10013, errno.EACCES}
+_BIND_IN_USE_CODES = {10048, 98, errno.EADDRINUSE}
+_BIND_RETRY_CODES = _BIND_DENIED_CODES | _BIND_IN_USE_CODES
+
+
 def bind_error_message(exc):
     code = getattr(exc, 'winerror', None) or getattr(exc, 'errno', None)
-    if code == 10013:
+    if code in _BIND_DENIED_CODES:
         return '端口访问被系统拒绝，请检查端口保留或安全软件设置。'
-    if code in (10048, 98):
+    if code in _BIND_IN_USE_CODES:
         return '端口已被其他程序占用，请关闭占用程序或选择其他端口。'
     return '工作台端口无法绑定，请检查监听地址与系统网络设置。'
 
@@ -192,7 +198,7 @@ def bind_workbench(factory, state, *, root, host='127.0.0.1', port=8600, **kwarg
         try:
             server = factory(state, host=host, port=candidate, **kwargs)
         except OSError as exc:
-            if (getattr(exc, 'winerror', None) or exc.errno) not in (10013, 10048, 98):
+            if (getattr(exc, 'winerror', None) or exc.errno) not in _BIND_RETRY_CODES:
                 raise
             if candidate == ports[-1]:
                 raise OSError(bind_error_message(exc)) from None

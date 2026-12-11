@@ -1,0 +1,27 @@
+# macOS 原生桌面外壳
+
+使用原生 Swift + AppKit + `WKWebView` 构建，零第三方 GUI 依赖，与 Windows 桌面壳共用同一套 `scam.desktop/v1` stdio JSONL 协议（Python 侧在 `scam/win11_desktop.py`）。
+
+## 运行约定
+- 仅允许导航到后端登记的 `http://127.0.0.1:<port>` origin；外部 `https://` 链接仅在用户点击后交系统浏览器打开；
+- 关闭窗口时提供「继续后台值守 / 停止并退出 / 取消」三选一；
+- 顶部菜单栏常驻快捷入口（打开工作台 / 停止并退出）；
+- `Info.plist` 已声明 `NSCameraUsageDescription` 与 `NSLocalNetworkUsageDescription`。
+
+## 构建 `.app`
+
+```bash
+# 仅构建原生壳（开发联调，可用 SEMANTIC_CAMERA_PYTHON 指定 .venv/bin/python）
+python packaging/build_macos.py --shell-only
+
+# 构建完整自包含 .app（含 PyInstaller 冻结后端）
+python packaging/build_macos.py
+
+# 构建并打 .dmg 磁盘镜像
+python packaging/build_macos.py --dmg
+```
+
+开发模式直接运行壳（指向本机 `.venv`）：
+```bash
+SEMANTIC_CAMERA_PYTHON="$PWD/.venv/bin/python" open dist/macos/SemanticCamera.app
+```

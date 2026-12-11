@@ -16,6 +16,10 @@ def is_windows():
     return sys.platform == "win32"
 
 
+def is_macos():
+    return sys.platform == "darwin"
+
+
 def fix_console_encoding():
     """Windows 控制台编码修复：确保 UTF-8 输出不崩。"""
     if is_windows():
@@ -53,18 +57,37 @@ def find_ffmpeg():
     import shutil
     from pathlib import Path
     base = Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent / "_internal"))
-    bundled = base / "bin" / "ffmpeg.exe"
-    if bundled.is_file():
-        return str(bundled)
+    exe_names = ("ffmpeg.exe", "ffmpeg") if is_windows() else ("ffmpeg", "ffmpeg.exe")
+    for exe_name in exe_names:
+        bundled = base / "bin" / exe_name
+        if bundled.is_file():
+            return str(bundled)
+    if is_macos():
+        # .app bundle 里 ffmpeg 可能在 Contents/Resources/bin/ffmpeg 或 Contents/MacOS/bin/ffmpeg
+        exe_dir = Path(sys.executable).resolve().parent
+        for candidate in (
+            exe_dir / "bin" / "ffmpeg",
+            exe_dir.parent / "Resources" / "bin" / "ffmpeg",
+        ):
+            if candidate.is_file():
+                return str(candidate)
     path = shutil.which("ffmpeg")
-    return path
+    if path:
+        return path
+    if is_macos():
+        # macOS GUI .app 默认 PATH 不包含 Homebrew 路径
+        for candidate in ("/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"):
+            if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+                return candidate
+    return None
 
 
 def app_data_dir(app_name="semantic-camera"):
     """获取应用数据目录（跨平台）。
 
     显式设置 `LOCALAPPDATA` 时优先采用（便于测试注入与受控部署）；
-    否则 Windows 用 %LOCALAPPDATA%，其他平台用 XDG 风格路径。
+    否则 Windows 用 %LOCALAPPDATA%，macOS 用 ~/Library/Application Support，
+    其他平台用 XDG 风格路径。
     """
     override = os.environ.get("LOCALAPPDATA")
     if override:
@@ -72,13 +95,17 @@ def app_data_dir(app_name="semantic-camera"):
     if is_windows():
         base = os.path.expanduser("~")
         return os.path.join(base, "AppData", "Local", app_name)
+    if is_macos():
+        return os.path.join(
+            os.path.expanduser("~"), "Library", "Application Support", app_name
+        )
     return os.path.join(os.path.expanduser("~"), ".local", "share", app_name)
 
 
 def default_data_root():
-    """数据根目录默认值：Windows 用 %LOCALAPPDATA%（仓库目录可能不可写）；
-    非 Windows 平台保持相对 cwd。"""
-    if is_windows():
+    """数据根目录默认值：Windows/macOS 用应用数据目录（应用包/仓库目录可能不可写）；
+    其他平台保持相对 cwd。"""
+    if is_windows() or is_macos():
         return app_data_dir()
     return "."
 

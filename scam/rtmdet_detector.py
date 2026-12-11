@@ -16,8 +16,8 @@ from __future__ import annotations
 
 
 from .detector_base import (DEFAULT_SURVEILLANCE_CLASSES, NMS_IOU,
-                            label_indices_for, label_name, nms,
-                            session_options)
+                            create_ort_session, label_indices_for, label_name,
+                            nms, session_options)
 
 #: 默认置信度阈值。实测取舍（同一段真实画面，人工真值对照）：
 #: 0.20 → 漏检 0% 但空场景误报 99%；0.25 → 漏检 1% 误报 31%；
@@ -32,18 +32,11 @@ class RTMDet:
 
     def __init__(self, model_path, classes=None, conf=DEFAULT_CONF,
                  input_size=None, providers=None):
-        import onnxruntime as ort
-
         self.classes = list(classes or DEFAULT_SURVEILLANCE_CLASSES)
         self.conf = float(conf)
-        available = ort.get_available_providers()
-        if providers is None:
-            providers = (["CUDAExecutionProvider", "CPUExecutionProvider"]
-                         if "CUDAExecutionProvider" in available
-                         else ["CPUExecutionProvider"])
-        self.sess = ort.InferenceSession(str(model_path),
-                                         session_options(),
-                                         providers=list(providers))
+        self.sess = create_ort_session(
+            model_path, providers=providers, options=session_options()
+        )
         self.input_name = self.sess.get_inputs()[0].name
         shape = self.sess.get_inputs()[0].shape
         declared = (shape[2] if len(shape) >= 3

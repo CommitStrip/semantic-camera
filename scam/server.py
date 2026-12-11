@@ -422,9 +422,13 @@ class WorkbenchServer(ThreadingHTTPServer):
 
     def server_bind(self):
         import socket
+        import socketserver
         if sys.platform == "win32":
             self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
-        super().server_bind()
+        socketserver.TCPServer.server_bind(self)
+        host, port = self.server_address[:2]
+        self.server_name = host
+        self.server_port = port
 
     def __init__(self, state, host="127.0.0.1", port=8600,
                  habituation=None, bus=None):

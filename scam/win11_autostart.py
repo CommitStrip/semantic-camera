@@ -12,10 +12,11 @@ from pathlib import Path
 RUN_KEY_PATH = r"Software\Microsoft\Windows\CurrentVersion\Run"
 VALUE_NAME = "SemanticCamera"
 USER_ENTRY_EXE = "语义摄像头.exe"
+MACOS_LAUNCH_AGENT_LABEL = "com.semantic-camera.agent"
 
 
 def is_supported() -> bool:
-    return sys.platform == "win32"
+    return sys.platform in ("win32", "darwin")
 
 
 def launch_command() -> str:
@@ -35,7 +36,61 @@ def launch_command() -> str:
         candidate = os.path.join(os.path.dirname(exe), "pythonw.exe")
         if os.path.isfile(candidate):
             exe = candidate
-    return f'"{exe}" -m scam.win11'
+    module = "scam.macos" if sys.platform == "darwin" else "scam.win11"
+    return f'"{exe}" -m {module}'
+
+
+class _MacLaunchAgentBackend:
+    """macOS 当前用户登录自启（~/Library/LaunchAgents/*.plist）。"""
+
+    def __init__(self, agents_dir: Path | None = None,
+                 label: str = MACOS_LAUNCH_AGENT_LABEL):
+        self._dir = Path(agents_dir) if agents_dir is not None else (
+            Path.home() / "Library" / "LaunchAgents"
+        )
+        self._label = label
+
+    @property
+    def plist_path(self) -> Path:
+        return self._dir / f"{self._label}.plist"
+
+    def get_value(self, _name: str):
+        import plistlib
+        import shlex
+        path = self.plist_path
+        if not path.is_file():
+            return None
+        try:
+            with path.open("rb") as fh:
+                data = plistlib.load(fh)
+            args = data.get("ProgramArguments")
+            if isinstance(args, list) and args:
+                return shlex.join(str(a) for a in args)
+        except (OSError, ValueError):
+            return None
+        return None
+
+    def set_value(self, _name: str, value: str) -> None:
+        import plistlib
+        import shlex
+        args = shlex.split(str(value))
+        if not args:
+            raise ValueError("empty launch command")
+        self._dir.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "Label": self._label,
+            "ProgramArguments": args,
+            "RunAtLoad": True,
+            "KeepAlive": False,
+        }
+        from .platform import write_bytes_atomic
+        write_bytes_atomic(self.plist_path, plistlib.dumps(payload))
+
+    def delete_value(self, _name: str) -> None:
+        try:
+            self.plist_path.unlink()
+        except FileNotFoundError:
+            pass
 
 
 class _WinRegistryBackend:
@@ -73,6 +128,8 @@ def _backend(registry=None):
         return registry
     if not is_supported():
         return None
+    if sys.platform == "darwin":
+        return _MacLaunchAgentBackend()
     return _WinRegistryBackend()
 
 

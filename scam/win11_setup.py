@@ -976,11 +976,21 @@ class SetupHandler(BaseHTTPRequestHandler):
         if not folder or not os.path.isdir(folder):
             self._json({"ok": False, "reason": "missing"}, 404)
             return
-        if os.name != "nt":
-            self._json({"ok": False, "reason": "unsupported"}, 400)
-            return
         try:
-            os.startfile(folder)  # noqa: S606  (Windows 桌面客户端)
+            import sys
+            if os.name == "nt":
+                os.startfile(folder)  # noqa: S606  (Windows 桌面客户端)
+            elif sys.platform == "darwin":
+                import subprocess
+                subprocess.Popen(
+                    ["open", folder],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    stdin=subprocess.DEVNULL,
+                )  # noqa: S603
+            else:
+                self._json({"ok": False, "reason": "unsupported"}, 400)
+                return
         except OSError:
             self._json({"ok": False, "reason": "open_failed"}, 500)
             return
@@ -1151,6 +1161,13 @@ class SetupHandler(BaseHTTPRequestHandler):
 
 
 class SetupServer(ThreadingHTTPServer):
+    def server_bind(self):
+        import socketserver
+        socketserver.TCPServer.server_bind(self)
+        host, port = self.server_address[:2]
+        self.server_name = host
+        self.server_port = port
+
     def __init__(self, state):
         self.state = state
         super().__init__(("127.0.0.1", 0), SetupHandler)

@@ -780,17 +780,52 @@ class DesktopBackendBridge:
                 pass
             self.handle_command_line("")     # EOF 视为正常停止请求
 
-        # stdin 监听必须**不占解释器锁**。实测：在本进程里启动一个线程去阻塞读
-        # sys.stdin 时，后续主流程会连同握手一起卡死——外壳收不到 navigate/ready，
-        # 界面永远停在“启动中”。因此这里改用底层 fd + 非阻塞 select 轮询：
-        # 没有数据就短暂让出 CPU，绝不阻塞在 read 上，也不会持有 BufferedReader
-        # 的内部锁（那会在解释器关闭阶段触发 _enter_buffered_busy）。
+        # POSIX（macOS / Linux）：优先用 select + os.read 非阻塞监听真实管道；
+        # 若测试传入无 fileno 的 StringIO，则回退到 _loop()。
+        def _posix_entry():
+            stream = getattr(src, "buffer", src)
+            try:
+                fileno = stream.fileno()
+            except (AttributeError, OSError, ValueError):
+                _loop()
+                return
+            self._poll_commands_posix(fileno)
+
         thread = _th.Thread(
-            target=self._poll_commands, args=(src,), name="desktop-command",
+            target=_posix_entry, name="desktop-command",
             daemon=True)
         thread.start()
         self._stdin_thread = thread
         return thread
+
+    def _poll_commands_posix(self, fileno: int):
+        """POSIX 下的非阻塞命令循环：select + os.read，不占 BufferedReader 锁。"""
+        import select
+        pending = ""
+        while not self._stdin_stop.is_set():
+            try:
+                ready, _, _ = select.select([fileno], [], [], 0.1)
+            except (OSError, ValueError):
+                self.handle_command_line("")
+                return
+            if not ready:
+                continue
+            try:
+                chunk = os.read(fileno, 4096)
+            except (OSError, ValueError):
+                self.handle_command_line("")
+                return
+            if not chunk:
+                self.handle_command_line("")
+                return
+            pending += chunk.decode("utf-8", "replace")
+            while "\n" in pending:
+                line, pending = pending.split("\n", 1)
+                if len(line.encode("utf-8")) > MAX_LINE_BYTES:
+                    self.protocol_errors.append("line_too_long")
+                    continue
+                if line.strip() and self.handle_command_line(line.strip()):
+                    return
 
     def _poll_commands(self, src):
         """Windows 下的命令循环：PeekNamedPipe 非阻塞检查 + os.read 取字节。

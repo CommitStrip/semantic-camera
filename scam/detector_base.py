@@ -66,6 +66,48 @@ INTRA_OP_THREADS = 2
 NMS_IOU = 0.45
 
 
+def default_ort_providers(available=None, *, platform=None):
+    """按当前平台选择 ONNX Runtime Execution Providers。
+
+    优先级：CUDA（Linux/Windows GPU）> CoreML（macOS Apple Silicon）> CPU。
+    设置 `SCAM_DISABLE_COREML=1` 可显式禁用 CoreML。
+    """
+    import os
+    import sys
+
+    plat = platform or sys.platform
+    if available is None:
+        import onnxruntime as ort
+        available = ort.get_available_providers()
+    avail = list(available)
+    if "CUDAExecutionProvider" in avail:
+        return ["CUDAExecutionProvider", "CPUExecutionProvider"]
+    if (
+        plat == "darwin"
+        and "CoreMLExecutionProvider" in avail
+        and os.environ.get("SCAM_DISABLE_COREML") != "1"
+    ):
+        return ["CoreMLExecutionProvider", "CPUExecutionProvider"]
+    return ["CPUExecutionProvider"]
+
+
+def create_ort_session(model_path, *, providers=None, options=None):
+    """创建受控 onnxruntime 会话；自动选择的硬件 EP 初始化失败时回退 CPU。"""
+    import onnxruntime as ort
+
+    opts = options if options is not None else session_options()
+    explicit = providers is not None
+    chosen = list(providers) if explicit else default_ort_providers()
+    try:
+        return ort.InferenceSession(str(model_path), opts, providers=chosen)
+    except Exception:
+        if explicit or chosen == ["CPUExecutionProvider"]:
+            raise
+        return ort.InferenceSession(
+            str(model_path), opts, providers=["CPUExecutionProvider"]
+        )
+
+
 def session_options():
     """受控的 onnxruntime 会话选项：线程数有界，避免小模型线程超订。
 
