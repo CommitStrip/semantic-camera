@@ -3,6 +3,8 @@
 // 纪律：界面组件里不写中文字面量，一律从这里取；这里是产品用词，
 // 不含任何内部代号（层级代号、版本号、内部字段名只在高级页出现）。
 
+const _isMac = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform || navigator.userAgent || '');
+
 export const COPY = {
   app: {
     name: '语义摄像头',
@@ -360,7 +362,7 @@ export const COPY = {
     protocolRoleHint: '监听只适用于 RTMP 与 SRT；HLS、HTTP-FLV 只能拉流。',
     protocolPullOnly: 'HLS 与 HTTP-FLV 是纯拉流协议，不能配置监听模式。',
     fileLabel: '文件路径',
-    filePlaceholder: 'D:\\录像\\门口.mp4',
+    filePlaceholder: _isMac ? '/Users/you/Movies/门口.mp4' : 'D:\\录像\\门口.mp4',
     localLabel: '摄像头编号',
     localPlaceholder: '0',
     localHint: '编号从 0 开始，可以在系统设置里查看设备列表。',
@@ -447,7 +449,7 @@ export const COPY = {
     svgProviderOff: '暂不开启',
     svgLocalPath: '本地模型目录',
     svgProviderOffHint: '不生成视觉结构描述，这一层分析会被跳过。随时可以开启。',
-    svgLocalPathPlaceholder: '本地模型目录，如 D:\\models\\Unlimited-SVG',
+    svgLocalPathPlaceholder: _isMac ? '本地模型目录，如 ~/Library/Application Support/semantic-camera/models/Unlimited-SVG' : '本地模型目录，如 D:\\models\\Unlimited-SVG',
     svgEnhanceHint: '用 0.5B 激活模型先提取画面几何结构与颜色布局，再和原图一起送入视觉模型，明显增强本地小模型的空间定位与细节识别。',
     svgEnhanceMode: '增强输入方式',
     svgModeBoth: '结构数据 + 辅助图（推荐）',
@@ -470,7 +472,7 @@ export const COPY = {
     optionLocalAvailable: '可用',
     optionLocalWhatNeeded: '查看需要什么',
     localModelPathLabel: '本地模型目录',
-    localModelPathPlaceholder: '例如 D:\\models\\Qwen2.5-VL，或点选下方已发现模型',
+    localModelPathPlaceholder: _isMac ? '例如 ~/Library/Application Support/semantic-camera/models/Qwen2.5-VL，或点选下方已发现模型' : '例如 D:\\models\\Qwen2.5-VL，或点选下方已发现模型',
     localModelPathHint: '填写本机已下载的视觉模型目录后点「启用本地模型」；如已运行 Ollama 或 llama.cpp，也可以直接用下方「本机极速引擎」一键启用。',
     localModelApply: '启用本地模型',
     localModelNeedPath: '请先填写本地模型目录，或在下方使用本机极速引擎一键启用。',
@@ -895,7 +897,7 @@ export const COPY = {
     optionOff: '暂不开启',
     optionOffHint: '先记录事件，之后在设置里随时可以开启。',
     localPathLabel: '本地模型目录',
-    localPathPlaceholder: '例如 D:\\models\\internvl',
+    localPathPlaceholder: _isMac ? '例如 ~/Library/Application Support/semantic-camera/models/internvl' : '例如 D:\\models\\internvl',
     localPathHint: '填本地模型所在的文件夹；留空则不能选本地理解。',
     localModeEngine: '本机极速引擎（Ollama / llama-server）',
     localModeDir: '本机模型目录',
