@@ -35,7 +35,6 @@ def launch_command() -> str:
                     if app_exec.is_file():
                         return f'"{app_exec}"'
                     break
-            return f'"{sys.executable}"'
     if getattr(sys, "frozen", False):
         install_dir = os.environ.get("SEMANTIC_CAMERA_INSTALL_DIR", "").strip()
         if install_dir:
