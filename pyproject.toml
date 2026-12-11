@@ -26,7 +26,7 @@ dev = ["pytest"]
 scam-win11 = "scam.win11:main"
 scam-win11-preflight = "scam.win11_acceptance:main"
 scam-macos = "scam.macos:main"
-scam-macos-preflight = "scam.win11_acceptance:main"
+scam-macos-preflight = "scam.win11_acceptance:macos_main"
 
 [tool.setuptools.packages.find]
 include = ["scam*"]
