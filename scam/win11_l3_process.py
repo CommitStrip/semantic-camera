@@ -54,7 +54,7 @@ class SubprocessL3Backend:
                  max_queue=None, max_restarts=None,
                  dtype=None, precision_mode=None,
                  attention_implementation=None, vision_chunk_size=None,
-                 autostart=False):
+                 device=None, autostart=False):
         from .infer_process import (DEFAULT_MAX_QUEUE, MAX_RESTARTS,
                                     InferProcessClient)
         self.model_ref = _ref_code(model_path)
@@ -63,6 +63,7 @@ class SubprocessL3Backend:
         self.precision_mode = precision_mode or "uniform"
         self.attention_implementation = attention_implementation
         self.vision_chunk_size = vision_chunk_size
+        self.device = device
         self.timeout_s = timeout_s
         self.infer_timeout_s = infer_timeout_s
         self._load_timeout_s = load_timeout_s
@@ -74,6 +75,7 @@ class SubprocessL3Backend:
             "timeout_s": timeout_s,
             "infer_timeout_s": float(infer_timeout_s or 120.0),
             "load_timeout_s": float(load_timeout_s or 60.0),
+            "device": device,
         }
         self._client = InferProcessClient(
             max_queue=(DEFAULT_MAX_QUEUE if max_queue is None else max_queue),
