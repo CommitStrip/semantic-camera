@@ -1,7 +1,7 @@
 import Cocoa
 import WebKit
 
-final class MainWindowController: NSWindowController, NSWindowDelegate, WKNavigationDelegate {
+final class MainWindowController: NSWindowController, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate {
     private let webView: WKWebView
     private let session: BackendSession
     private var allowedOrigin: String?
@@ -28,6 +28,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
         super.init(window: window)
         window.delegate = self
         webView.navigationDelegate = self
+        webView.uiDelegate = self
         loadStatusPage(title: "正在启动值守服务…", detail: "请稍候，本机工作台准备完成后将自动打开。")
     }
 
@@ -124,6 +125,29 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
             NSWorkspace.shared.open(url)
         }
         decisionHandler(.cancel)
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        createWebViewWith configuration: WKWebViewConfiguration,
+        for navigationAction: WKNavigationAction,
+        windowFeatures: WKWindowFeatures
+    ) -> WKWebView? {
+        guard let url = navigationAction.request.url else {
+            return nil
+        }
+        if let allowed = allowedOrigin,
+           url.scheme == "http",
+           url.host == "127.0.0.1",
+           let port = url.port,
+           "http://127.0.0.1:\(port)" == allowed {
+            NSWorkspace.shared.open(url)
+            return nil
+        }
+        if url.scheme == "https" {
+            NSWorkspace.shared.open(url)
+        }
+        return nil
     }
 
     private func loadStatusPage(title: String, detail: String) {
