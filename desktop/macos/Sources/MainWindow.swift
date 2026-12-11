@@ -12,6 +12,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
 
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
+        let platformScript = WKUserScript(
+            source: "document.documentElement.setAttribute('data-platform','macos');document.documentElement.setAttribute('data-macos-app','true');",
+            injectionTime: .atDocumentStart,
+            forMainFrameOnly: true
+        )
+        config.userContentController.addUserScript(platformScript)
         self.webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 1280, height: 820), configuration: config)
 
         let window = NSWindow(
@@ -21,6 +27,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
             defer: false
         )
         window.title = "语义摄像头"
+        window.titlebarAppearsTransparent = true
+        window.backgroundColor = .windowBackgroundColor
         window.minSize = NSSize(width: 960, height: 640)
         window.center()
         window.contentView = webView
@@ -84,20 +92,24 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
         alert.informativeText = "值守服务仍在后台运行。请选择要执行的操作："
         alert.alertStyle = .informational
         alert.addButton(withTitle: "继续后台值守")
-        alert.addButton(withTitle: "停止并退出")
+        let quitBtn = alert.addButton(withTitle: "停止并退出")
+        if #available(macOS 11.0, *) {
+            quitBtn.hasDestructiveAction = true
+        }
         alert.addButton(withTitle: "取消")
 
-        let response = alert.runModal()
-        switch response {
-        case .alertFirstButtonReturn:
-            sender.orderOut(nil)
-            return false
-        case .alertSecondButtonReturn:
-            beginGracefulQuit()
-            return false
-        default:
-            return false
+        alert.beginSheetModal(for: sender) { [weak self] response in
+            guard let self = self else { return }
+            switch response {
+            case .alertFirstButtonReturn:
+                sender.orderOut(nil)
+            case .alertSecondButtonReturn:
+                self.beginGracefulQuit()
+            default:
+                break
+            }
         }
+        return false
     }
 
     func webView(
@@ -156,15 +168,21 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
         let html = """
         <!doctype html>
         <html lang="zh-CN">
-        <head><meta charset="utf-8"><style>
-        body{font-family:-apple-system,BlinkMacSystemFont,sans-serif;background:#0f172a;color:#e2e8f0;
-             display:flex;align-items:center;justify-content:center;height:100vh;margin:0;}
-        .card{max-width:460px;padding:28px 32px;border-radius:14px;background:#1e293b;
-              box-shadow:0 10px 30px rgba(0,0,0,.35);text-align:center;}
-        h1{font-size:18px;margin:0 0 10px 0;font-weight:600;}
-        p{font-size:14px;color:#94a3b8;margin:0;line-height:1.6;}
+        <head><meta charset="utf-8"><meta name="color-scheme" content="dark light"><style>
+        :root{--bg:#1C1C1E;--card:rgba(44,44,46,.88);--border:rgba(255,255,255,.14);--t1:rgba(255,255,255,.92);--t2:rgba(235,235,245,.66);--accent:#0A84FF;--track:rgba(255,255,255,.12);}
+        @media (prefers-color-scheme: light){:root{--bg:#F5F5F7;--card:rgba(255,255,255,.92);--border:rgba(0,0,0,.10);--t1:rgba(0,0,0,.88);--t2:rgba(60,60,67,.70);--accent:#007AFF;--track:rgba(0,0,0,.08);}}
+        body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC",sans-serif;background:var(--bg);color:var(--t1);
+             display:flex;align-items:center;justify-content:center;height:100vh;margin:0;-webkit-font-smoothing:antialiased;}
+        .card{max-width:440px;width:calc(100% - 48px);padding:28px 32px;border-radius:14px;background:var(--card);
+              border:.5px solid var(--border);backdrop-filter:saturate(180%) blur(24px);-webkit-backdrop-filter:saturate(180%) blur(24px);
+              box-shadow:0 18px 46px rgba(0,0,0,.22);text-align:center;}
+        h1{font-size:17px;margin:0 0 8px 0;font-weight:600;letter-spacing:-.01em;}
+        p{font-size:13px;color:var(--t2);margin:0;line-height:1.6;}
+        .bar{height:4px;width:180px;margin:18px auto 0;border-radius:999px;background:var(--track);overflow:hidden;}
+        .bar i{display:block;height:100%;width:42%;border-radius:999px;background:var(--accent);animation:slide 1.3s ease-in-out infinite alternate;}
+        @keyframes slide{from{transform:translateX(-15%)}to{transform:translateX(155%)}}
         </style></head>
-        <body><div class="card"><h1>\(escTitle)</h1><p>\(escDetail)</p></div></body>
+        <body><div class="card"><h1>\(escTitle)</h1><p>\(escDetail)</p><div class="bar"><i></i></div></div></body>
         </html>
         """
         webView.loadHTMLString(html, baseURL: nil)
