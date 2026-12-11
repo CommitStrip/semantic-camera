@@ -13,6 +13,7 @@ RUN_KEY_PATH = r"Software\Microsoft\Windows\CurrentVersion\Run"
 VALUE_NAME = "SemanticCamera"
 USER_ENTRY_EXE = "语义摄像头.exe"
 MACOS_LAUNCH_AGENT_LABEL = "com.semantic-camera.agent"
+MACOS_APP_EXECUTABLE = "SemanticCamera"
 
 
 def is_supported() -> bool:
@@ -21,6 +22,20 @@ def is_supported() -> bool:
 
 def launch_command() -> str:
     """构造当前运行形态的自启命令行。"""
+    if sys.platform == "darwin":
+        app_path = os.environ.get("SEMANTIC_CAMERA_APP_PATH", "").strip()
+        if app_path and Path(app_path).is_file():
+            return f'"{app_path}"'
+        if getattr(sys, "frozen", False):
+            # SemanticCamera.app/Contents/Resources/backend/semantic-camera-backend
+            # -> SemanticCamera.app/Contents/MacOS/SemanticCamera
+            for parent in Path(sys.executable).resolve().parents:
+                if parent.name == "Contents":
+                    app_exec = parent / "MacOS" / MACOS_APP_EXECUTABLE
+                    if app_exec.is_file():
+                        return f'"{app_exec}"'
+                    break
+            return f'"{sys.executable}"'
     if getattr(sys, "frozen", False):
         install_dir = os.environ.get("SEMANTIC_CAMERA_INSTALL_DIR", "").strip()
         if install_dir:

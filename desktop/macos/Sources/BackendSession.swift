@@ -75,6 +75,10 @@ final class BackendSession {
         var env = ProcessInfo.processInfo.environment
         env["PYTHONUTF8"] = "1"
         env["PYTHONIOENCODING"] = "utf-8"
+        let appExe = Bundle.main.executablePath ?? CommandLine.arguments[0]
+        if FileManager.default.isExecutableFile(atPath: appExe) {
+            env["SEMANTIC_CAMERA_APP_PATH"] = appExe
+        }
         proc.environment = env
 
         let inPipe = Pipe()
