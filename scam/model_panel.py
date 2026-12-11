@@ -10,8 +10,6 @@
 
 from __future__ import annotations
 
-import os
-
 from . import model_jobs, model_registry
 
 
@@ -69,11 +67,6 @@ def catalog_view(venue=None, *, with_jobs=True):
     items = []
     for name in sorted(model_registry.catalog()):
         item = model_registry.entry(name)
-        # 检测模型是内置基础能力，不对用户暴露：用户看到"变化检测 /
-        # rtmdet-n-person"这种条目只会困惑（既不能换、也不是他要管的事），
-        # 还容易误以为选错就会出问题。列表里直接不出现。
-        if item.get("kind") == "detector":
-            continue
         installed = model_registry.is_installed(name)
         entry = {
             "name": name,
@@ -95,124 +88,8 @@ def catalog_view(venue=None, *, with_jobs=True):
             job = model_jobs.latest(name)
             entry["job"] = job
         items.append(entry)
-    # 本机登记的模型与发布清单合并展示（来源标记不同）
-    from . import local_model_registry as local_registry
-    for name, local in (local_registry.as_catalog_entries(
-            model_registry.models_root()).items()):
-        if any(m.get("name") == name for m in items):
-            continue
-        items.append({
-            "name": name,
-            "kind": "vlm",
-            "purpose": "vlm",
-            "location": "local",
-            "title": local.get("title"),
-            "installed": local.get("installed"),
-            "size_mb": 0,
-            "approx_size_mb": None,
-            "license": None,
-            "note": local.get("note"),
-            "bundled": False,
-            "missing_requirements": [],
-            "selected": False,
-            "job": None,
-            "model_path": local.get("model_path"),
-            "source": "local",
-            "model_type": local.get("model_type"),
-        })
     l3 = (venue or {}).get("l3") or {}
     selected = _selected_name(venue)
-    for cam in (venue or {}).get("cameras") or []:
-        if not isinstance(cam, dict) or cam.get("enabled", True) is False:
-            continue
-        det = cam.get("detector")
-        if not isinstance(det, dict) or det.get("engine") != "onnx":
-            continue
-        det_model = str(det.get("model") or "").strip()
-        if not det_model or not os.path.isfile(det_model):
-            continue
-        base_name = os.path.basename(det_model)
-        try:
-            size_mb = max(1, int(round(os.path.getsize(det_model) / (1024 * 1024))))
-        except OSError:
-            size_mb = 0
-        matched = False
-        for item in items:
-            if item.get("kind") != "detector":
-                continue
-            item_name = str(item.get("name") or "")
-            if base_name.lower() in (item_name.lower(), item_name.lower() + ".onnx"):
-                item["installed"] = True
-                item["selected"] = True
-                if not item.get("size_mb") and size_mb:
-                    item["size_mb"] = size_mb
-                matched = True
-                break
-        if not matched and not any(m.get("name") == base_name for m in items):
-            items.append({
-                "name": base_name,
-                "kind": "detector",
-                "purpose": "detector",
-                "location": "local",
-                "title": "本机目标检测模型",
-                "installed": True,
-                "size_mb": size_mb,
-                "approx_size_mb": None,
-                "license": None,
-                "note": None,
-                "bundled": False,
-                "missing_requirements": [],
-                "selected": True,
-                "job": None,
-                "source": "configured",
-            })
-
-    if (l3.get("enabled") is True and l3.get("provider") == "local"
-            and str(l3.get("channel") or "").lower() in ("ollama", "local-api")
-            and isinstance(l3.get("model"), str) and l3.get("model").strip()):
-        eng_model = l3["model"].strip()
-        if not any(m.get("name") == eng_model for m in items):
-            items.append({
-                "name": eng_model,
-                "kind": "vlm",
-                "purpose": "vlm",
-                "location": "local",
-                "title": "本机极速引擎模型",
-                "installed": True,
-                "size_mb": 0,
-                "approx_size_mb": None,
-                "license": None,
-                "note": None,
-                "bundled": False,
-                "missing_requirements": [],
-                "selected": True,
-                "job": None,
-                "source": "local-engine",
-            })
-        selected = eng_model
-
-    l2_cfg = (venue or {}).get("l2") or {}
-    if isinstance(l2_cfg, dict) and l2_cfg.get("enabled") is True:
-        l2_name = str(l2_cfg.get("model") or "baidu/Unlimited-SVG").strip()
-        if l2_name and not any(m.get("name") == l2_name for m in items):
-            items.append({
-                "name": l2_name,
-                "kind": "relation",
-                "purpose": "relation",
-                "location": "local",
-                "title": "视觉结构增强模型",
-                "installed": True,
-                "size_mb": 0,
-                "approx_size_mb": None,
-                "license": None,
-                "note": None,
-                "bundled": False,
-                "missing_requirements": [],
-                "selected": True,
-                "job": None,
-                "source": "configured",
-            })
-
     cloud = _cloud_entry(l3)
     if cloud is not None:
         items.append(cloud)
@@ -227,65 +104,7 @@ def catalog_view(venue=None, *, with_jobs=True):
         "enabled": l3.get("enabled") is True,
         "provider": l3.get("provider") or "local",
         "running": model_jobs.running(),
-        # 本机已下载但不在清单里的模型：让"下好了却看不见"这件事不再发生。
-        # 只读扫描，失败不影响清单本身（面板不能因为扫描异常而空白）。
-        "local_scanned": _scanned_local_models(),
     }
-
-
-def _scanned_local_models():
-    """扫描本机可用但未登记的模型（只报告，不自动登记）。
-
-    为什么不自动登记：登记意味着写入配置与磁盘布局约定；扫描只回答
-    "本机有什么"。选择哪个由用户在界面上显式确认。
-    """
-    try:
-        from .local_models import scan_local_models
-        report = scan_local_models()
-    except Exception:  # noqa: BLE001 - 扫描失败不得让面板整体不可用
-        return {"models": [], "skipped": [], "roots": [],
-                "error": "scan_failed"}
-    listed = {str(model_registry.install_dir(n)) for n in model_registry.catalog()
-              if _safe_install_dir(n)}
-    from . import local_model_registry as local_registry
-    registered = local_registry.load(model_registry.models_root())
-    known_paths = {str(v.get("path") or "") for v in registered.values()}
-    listed |= known_paths   # 已登记的也不再当"未采用"列出
-    fresh = []
-    for item in report.get("models") or []:
-        path = str(item.get("path") or "")
-        if path in listed:
-            continue   # 已在清单或登记簿里的不重复列
-        fresh.append(item)
-    return {
-        "models": fresh,
-        "skipped": report.get("skipped") or [],
-        "roots": report.get("roots") or [],
-    }
-
-
-def adopt_local(name, path, note=None):
-    """把一个本机模型登记为可选模型（工作台"采用"按钮的后端）。
-
-    只登记不搬文件：模型留在用户原来的位置。失败抛 ValueError 并说明原因，
-    由界面如实展示（例如"不是可用模型目录"）。
-    """
-    from . import local_model_registry as local_registry
-    return local_registry.register(model_registry.models_root(), name, path,
-                                   note=note)
-
-
-def drop_local(name):
-    """从登记簿移除（不删模型文件）。返回被移除条目或 None。"""
-    from . import local_model_registry as local_registry
-    return local_registry.unregister(model_registry.models_root(), name)
-
-
-def _safe_install_dir(name):
-    try:
-        return model_registry.install_dir(name)
-    except Exception:  # noqa: BLE001
-        return None
 
 
 def _cloud_entry(l3):

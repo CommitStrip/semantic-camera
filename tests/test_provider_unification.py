@@ -30,7 +30,7 @@ def test_build_provider_uses_shared_builder(monkeypatch):
 
 def test_l3_backend_uses_shared_builder(monkeypatch):
     from scam import models
-    from scam.win11_l3_backend import LocalTransformersL3Backend
+    from scam.l3_backend import LocalTransformersL3Backend
 
     calls = {}
 

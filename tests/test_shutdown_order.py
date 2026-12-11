@@ -14,7 +14,7 @@ from scam.observation import Observation
 
 def _runtime_with_open_event(tmp_path):
     """构造一个带开放事件的 runtime（不启动线程）。"""
-    from scam.win11_convergence import ConvergenceRuntime
+    from scam.nvr_runtime import ConvergenceRuntime
 
     runtime = ConvergenceRuntime(
         [{"id": "cam1", "source": "synthetic"}],

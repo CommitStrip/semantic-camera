@@ -156,9 +156,8 @@ def test_snapshot_has_no_secrets():
 def test_build_runtime_mounts_fallback_when_local_available(tmp_path,
                                                             monkeypatch):
     """云端 + 本地都配置时，必须挂上回退。"""
-    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
     import scam.cloud_l3 as cloud_l3
-    import scam.win11_convergence as conv
+    import scam.nvr_runtime as conv
     from scam.l3_fallback import FallbackVisionBackend as FB
 
     monkeypatch.setattr(
@@ -193,9 +192,8 @@ def test_build_runtime_mounts_fallback_when_local_available(tmp_path,
 
 def test_build_runtime_cloud_only_without_local(tmp_path, monkeypatch):
     """只配云端时不强行挂回退（没有本地实例可用）。"""
-    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
     import scam.cloud_l3 as cloud_l3
-    import scam.win11_convergence as conv
+    import scam.nvr_runtime as conv
 
     class _Cloud:
         model_ref = "cloud:ds"

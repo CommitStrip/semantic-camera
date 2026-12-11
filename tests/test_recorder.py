@@ -1,4 +1,4 @@
-"""分段录像器的 Windows 目录、跨日轮转和停止恢复测试。"""
+"""分段录像器的窗口目录、跨日轮转和停止恢复测试。"""
 
 import os
 import subprocess

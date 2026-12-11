@@ -51,7 +51,7 @@ def _write_runtime(root, pid, port):
 
 
 def _state(tmp_path, *, runtime_root=None, expected_pid=None):
-    from scam.win11_setup import SetupState
+    from scam.setup_wizard import SetupState
     return SetupState(str(tmp_path / "cfg.json"), "tok",
                       handoff_url="http://127.0.0.1:8600/",
                       handoff_seconds=3.0,
@@ -60,7 +60,7 @@ def _state(tmp_path, *, runtime_root=None, expected_pid=None):
 
 def test_published_url_from_runtime_file(tmp_path):
     """绑定成功后发布的 runtime.json 能被读成实际地址。"""
-    from scam.win11_setup import _published_workbench_url
+    from scam.setup_wizard import _published_workbench_url
     _write_runtime(tmp_path, 4242, 8611)
     state = _state(tmp_path, runtime_root=tmp_path, expected_pid=4242)
     url, pid = _published_workbench_url(state)
@@ -70,7 +70,7 @@ def test_published_url_from_runtime_file(tmp_path):
 
 def test_other_pid_rejected(tmp_path):
     """runtime.json 属于别的进程（端口占用者）时不得采用。"""
-    from scam.win11_setup import _published_workbench_url
+    from scam.setup_wizard import _published_workbench_url
     _write_runtime(tmp_path, 9999, 8600)
     state = _state(tmp_path, runtime_root=tmp_path, expected_pid=4242)
     assert _published_workbench_url(state) == (None, None)
@@ -78,21 +78,21 @@ def test_other_pid_rejected(tmp_path):
 
 def test_missing_runtime_returns_none(tmp_path):
     """工作台未启动（无 runtime.json）时返回 None。"""
-    from scam.win11_setup import _published_workbench_url
+    from scam.setup_wizard import _published_workbench_url
     state = _state(tmp_path, runtime_root=tmp_path, expected_pid=4242)
     assert _published_workbench_url(state) == (None, None)
 
 
 def test_watcher_uses_published_url_over_guess(tmp_path):
     """保存后端口被占、工作台顺延：浏览器最终打开实际监听端口。"""
-    from scam import win11_setup
+    from scam import setup_wizard
 
     occupier = _listen(8600)                # 占用方，且 ready=true
     actual = _listen(8611)                  # 本次工作台实际绑定
     state = _state(tmp_path, runtime_root=tmp_path, expected_pid=4242)
     try:
         watcher = threading.Thread(
-            target=win11_setup._handoff_watcher, args=(state,), daemon=True)
+            target=setup_wizard._handoff_watcher, args=(state,), daemon=True)
         watcher.start()
         time.sleep(0.6)                      # 保存后工作台才绑定并发布
         _write_runtime(tmp_path, 4242, 8611)
@@ -106,13 +106,13 @@ def test_watcher_uses_published_url_over_guess(tmp_path):
 
 def test_watcher_never_jumps_to_occupier_on_failure(tmp_path):
     """工作台启动失败（不发布 runtime.json）：不跳到占用方。"""
-    from scam import win11_setup
+    from scam import setup_wizard
 
     occupier = _listen(8600)                # 占用方 ready=true
     state = _state(tmp_path, runtime_root=tmp_path, expected_pid=4242)
     try:
         watcher = threading.Thread(
-            target=win11_setup._handoff_watcher, args=(state,), daemon=True)
+            target=setup_wizard._handoff_watcher, args=(state,), daemon=True)
         watcher.start()
         watcher.join(timeout=10.0)
         assert not state.handoff_ready.is_set(), "工作台未启动，不得置就绪"

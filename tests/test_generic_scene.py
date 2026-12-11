@@ -106,7 +106,7 @@ def test_l2_status_distinguishes_unsupported_from_empty():
 def test_gating_not_based_on_presence_of_persons():
     """门控只看画面变化；不得因"没人/只有一个框"就不送分析。"""
     import inspect
-    from scam.win11_convergence import ConvergenceRuntime
+    from scam.nvr_runtime import ConvergenceRuntime
     src = inspect.getsource(ConvergenceRuntime._should_detect)
     for token in ("person", "no_person"):
         assert token not in src, token

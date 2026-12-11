@@ -23,7 +23,7 @@ def _api():
 
 
 def _py():
-    return open(os.path.join(ROOT, "scam", "win11_setup.py"),
+    return open(os.path.join(ROOT, "scam", "setup_wizard.py"),
                 encoding="utf-8").read()
 
 

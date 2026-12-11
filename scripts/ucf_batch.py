@@ -73,7 +73,7 @@ def _make_evidence(video, out_json, model_path, seconds):
 
 def _run_chain(video, evidence, model_path, work, seconds):
     _ensure_path()
-    from scam.win11_convergence import build_runtime
+    from scam.nvr_runtime import build_runtime
 
     work.mkdir(parents=True, exist_ok=True)
     db = work / "events.db"

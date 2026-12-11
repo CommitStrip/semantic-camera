@@ -16,7 +16,7 @@ def startup_checks(root, *, module_available=None, config_path=None):
         except (ImportError, ValueError, AttributeError):
             return False
     available = module_available or installed
-    base = Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parents[1]))
+    base = Path(__file__).resolve().parents[1]
     root = Path(root)
     checks = {}
     def check(key, ok, message):

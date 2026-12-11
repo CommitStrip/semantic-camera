@@ -21,6 +21,27 @@ EventProjector 是整个运行时**唯一**可以创建、推进、关闭 Event 
 - 重复投递（同 observation_id 已归属）→ dropped_duplicate，幂等重放安全
   （崩溃于"记录观察"与"归属"之间后重放可正确续接）。
 
+对象结果的对齐（attach_observation，与变化观察共用同一条迟到规则）：
+- 时间落在已闭合事件窗内（含闭合后 merge_gap_s 缓冲尾）→ late_archive
+  归档进该事件；绝不重开、绝不改写边界与 event_id，也绝不为对象新建
+  事件（对象不是事件存在的前提）；
+- 属于当前开放事件窗口语义（含起点前 merge_gap_s 缓冲）→ attached；
+- 对不上任何事件 → 保持未归属（EventStore.list_unattached_observations
+  可按相机与时间窗查询），不伪造归属。
+
+提醒与更正政策：迟到对齐只改归属角色（member→late_archive 的归档语义），
+不产生任何新的对外通知，同一条告警绝不因对象补充而重推；"当时触发理解
+或提醒时收到了什么"与"后来补进了什么"由已有 description_versions 版本
+区分。撤销/更正默认**不自动重推、不自动另发**（设计待决定）。
+
+过程段与可逆关联（解法②）：事件边界零改写——间隔超限拆分（quiesce_gap）
+只在"旧闭合事件 → 新开放事件"之间幂等追加一条**可逆关联**
+（EventStore.event_links，kind='quiesce_split'，reason 带间隔秒数），
+event_id、t_start/t_end、观察归属与编号全部不变，已发通知不重推
+（本投影器从不发通知，通知面在 convergence_notify）。关联写入失败只丢
+关联、绝不回滚观察投影主链。事件内观察的过程段整理是独立查询面
+（scam/process_segments.py），不参与投影、不让快路径等待。
+
 时间诚实：tick/闭合时刻一律取最后观察时刻（观察停止即事件结束），
 不用调度器时钟冒充事件边界。shutdown() 只记正常原因 shutdown；
 崩溃恢复由装配根启动时以 crash_recovery 批量闭合（§7），不经本类。
@@ -179,7 +200,11 @@ class EventProjector:
                     "closed", open_ev["event_id"],
                     "与上一观察间隔 %.1fs 超过归并窗 %.1fs，事件闭合"
                     % (gap, self.merge_gap_s), obs.observation_id)
-                return [decision, self._open_for(obs)]
+                opened = self._open_for(obs)
+                # 解法②：拆分只追加可逆关联，事件行零改写（见模块头）。
+                self._record_quiesce_split(open_ev["event_id"],
+                                           opened.event_id, gap)
+                return [decision, opened]
             self._advance(open_ev["event_id"], obs)
             return [ProjectorDecision(
                 "advanced", open_ev["event_id"],
@@ -223,40 +248,98 @@ class EventProjector:
                 return row["event_id"]             # 缓冲尾邻接（查询已收窄）
         return None
 
+    def _record_quiesce_split(self, closed_event_id, opened_event_id, gap_s):
+        """解法②：静默间隔拆分只追加一条可逆关联，事件行零改写。
+
+        - 幂等：同一 (旧事件, 新事件, 'quiesce_split') 已存在时
+          add_event_link 返回 False，不产生第二行（崩溃重放安全）；
+        - 可逆：EventStore.remove_event_link 可删，事件行永不动；
+        - 异常隔离：关联写入失败（坏 store/旧库缺表/约束冲突）只丢关联，
+          绝不回滚观察投影主链的事件语义；
+        - 不重推：本投影器从不发通知，关联追加不产生任何对外动作。
+        """
+        try:
+            self.store.add_event_link(
+                closed_event_id, opened_event_id, "quiesce_split",
+                "静默间隔 %.1fs 超过归并窗 %.1fs，同一动作可能被拆成两个"
+                "事件（可逆关联）" % (gap_s, self.merge_gap_s),
+                commit=False)
+        except Exception:
+            # 关联是纯增量旁注：失败不影响观察、事件与归属的提交。
+            pass
+
     # ---- 周期与生命周期出口（装配根调用） ----
 
     def attach_observation(self, obs, *, role="member"):
-        """把已存在的观察附加到当前开放事件，不创建、不推进事件边界。
+        """把对象/人工标注等补充观察对齐到事件，不创建、不推进事件边界。
 
-        用于检测结果、人工标注等"补充观察"：没有开放事件时只落库并返回
-        unassociated，绝不为对象新建事件（对象不是事件存在的前提）。
+        对象结果对齐已有迟到规则（§4.3），三分支：
+        - 有开放事件且观察时间在其窗口语义内（含起点前 merge_gap_s 缓冲）
+          → attached（角色用调用方给的 role，默认 member），边界不变；
+        - 无开放事件、或观察明显早于开放事件窗口（t_start - merge_gap_s
+          之前）→ 按迟到规则找同相机同 run 的已闭合事件：时间落在其窗内
+          或闭合后 merge_gap_s 缓冲尾 → 以 late_archive 归档进该事件；
+          绝不重开、绝不改写 t_start/t_end/event_id；
+        - 都对不上 → unassociated：观察保留原始记录、保持未归属
+          （EventStore.list_unattached_observations 可按时间查询）。
+
+        三条分支都绝不为对象新建事件（对象不是事件存在的前提）。
+
+        提醒与更正政策：迟到对齐只改归属角色（member→late_archive 的归档
+        语义），不产生任何新的对外通知，同一条告警绝不因对象补充而重推；
+        "当时触发理解或提醒时收到了什么"与"后来补进了什么"由已有
+        description_versions 版本区分。撤销/更正默认不自动重推、不自动
+        另发（设计待决定）。
         """
         if not isinstance(obs, Observation):
             raise TypeError("attach_observation 只接受 Observation")
         with self.store.transaction():
             self.store.record_observation(obs, commit=False)
             open_ev = self.store.get_open_event(obs.camera_id)
+            if open_ev is not None and (
+                    obs.observed_at
+                    >= open_ev["t_start"] - self.merge_gap_s):
+                self.store.attach_observation(
+                    open_ev["event_id"], obs.observation_id, role,
+                    commit=False)
+                kinds = set(__import__("json").loads(open_ev["kinds_seen"]))
+                kinds.add(obs.kind)
+                objs = set(__import__("json").loads(open_ev["object_refs"]))
+                if obs.object_ref:
+                    objs.add(obs.object_ref)
+                self.store.conn.execute(
+                    "UPDATE events SET kinds_seen=?, object_refs=?,"
+                    " updated_at=? WHERE event_id=?",
+                    (__import__("json").dumps(sorted(kinds),
+                                             ensure_ascii=False),
+                     __import__("json").dumps(sorted(objs),
+                                             ensure_ascii=False),
+                     time.time(), open_ev["event_id"]))
+                return ProjectorDecision(
+                    "attached", open_ev["event_id"],
+                    "补充观察附加到当前开放事件，事件边界不变",
+                    obs.observation_id)
+            # 无开放事件，或观察明显早于开放事件窗口缓冲：按迟到规则找
+            # 已闭合事件归档——不重开、不改边界、不新建事件。
+            archive_target = self._archive_target(obs)
+            if archive_target is not None:
+                self.store.attach_observation(
+                    archive_target, obs.observation_id, "late_archive",
+                    commit=False)
+                return ProjectorDecision(
+                    "archived_late", archive_target,
+                    "对象观察迟到，归档进已闭合事件；事件行未改写",
+                    obs.observation_id)
             if open_ev is None:
                 return ProjectorDecision(
                     "unassociated", None,
-                    "无开放事件，观察仅保留原始记录，不创建对象事件",
+                    "无开放事件且无可归档的已闭合窗口，观察仅保留原始"
+                    "记录，不创建对象事件",
                     obs.observation_id)
-            self.store.attach_observation(
-                open_ev["event_id"], obs.observation_id, role, commit=False)
-            kinds = set(__import__("json").loads(open_ev["kinds_seen"]))
-            kinds.add(obs.kind)
-            objs = set(__import__("json").loads(open_ev["object_refs"]))
-            if obs.object_ref:
-                objs.add(obs.object_ref)
-            self.store.conn.execute(
-                "UPDATE events SET kinds_seen=?, object_refs=?, updated_at=?"
-                " WHERE event_id=?",
-                (__import__("json").dumps(sorted(kinds), ensure_ascii=False),
-                 __import__("json").dumps(sorted(objs), ensure_ascii=False),
-                 time.time(), open_ev["event_id"]))
             return ProjectorDecision(
-                "attached", open_ev["event_id"],
-                "补充观察附加到当前开放事件，事件边界不变",
+                "unassociated", None,
+                "对象观察早于开放事件窗口缓冲且无已闭合窗口可归档，"
+                "保持未归属",
                 obs.observation_id)
 
     def tick(self, now, camera_id=None):

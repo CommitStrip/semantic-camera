@@ -10,9 +10,10 @@ import json
 import os
 import sqlite3
 
-from scam import win11_convergence as wc
+from scam import nvr_runtime as wc
 from scam.convergence_detection import CameraDetection
 from scam.db import init_schema
+from scam.editions import LINUX_NVR
 from scam.event_store import EventStore
 from scam.server import WorkbenchState
 
@@ -25,7 +26,7 @@ ZONE_C = [{"id": "zoneC", "name": "C", "cells": [50], "rules": []}]
 def _venue(zones=None, rows=18, cols=22):
     return {
         "version": "0.3", "policy_defaults": "generic",
-        "venue": "win11-workstation", "l3": {"enabled": False},
+        "venue": "linux-nvr", "l3": {"enabled": False},
         "recording": {"enabled": False},
         "cameras": [{
             "id": "cam-a", "name": "A", "enabled": True,
@@ -40,7 +41,7 @@ def _venue(zones=None, rows=18, cols=22):
 
 
 def _prep(db_path):
-    """用**生产初始化**建库：Win11 运行时走 EventStore，不是 db.init_schema。
+    """用**生产初始化**建库：生产运行时走 EventStore，不是 db.init_schema。
 
     第 44 轮：此前这里用 db.init_schema()，它建了 zones 表；而生产入口
     用 EventStore 建库，那张表当时并不存在。测试因此长期掩盖了
@@ -59,15 +60,6 @@ def _write(tmp_path, venue):
 def _wb(db, vp, legacy=None):
     return WorkbenchState(str(db), config_path=str(vp),
                           legacy_db=str(legacy) if legacy else None)
-
-
-def _entry_legacy_db():
-    import sys as _sys
-    _sys.path.insert(0, os.path.dirname(os.path.dirname(
-        os.path.abspath(__file__))))
-    from scam.editions import WIN11_WORKSTATION
-    return str(WIN11_WORKSTATION.default_db())
-
 
 
 def _restore(db, vp, legacy=None):
@@ -204,28 +196,14 @@ def test_never_saved_camera_keeps_archive_untouched(tmp_path):
 def test_entry_passes_legacy_db_to_workbench():
     """主入口必须显式把旧库路径交给工作台（第 43 轮根因）。"""
     src = open(os.path.join(os.path.dirname(os.path.dirname(
-        os.path.abspath(__file__))), "scam", "convergence_cli.py"),
+        os.path.abspath(__file__))), "scam", "nvr_runtime.py"),
         encoding="utf-8").read()
-    assert "legacy_zone_db = WIN11_WORKSTATION.default_db()" in src
-    # 至少两处：启动恢复 + WorkbenchState。重启路径（热重建运行时）
-    # 也要把同一个旧库路径传下去，所以后来多了一处——这条约束只会更严，
-    # 不该因为数量变化就判失败。锁"≥2"而不是"==2"。
-    assert src.count("legacy_db=legacy_zone_db") >= 2, (
-        "启动恢复、WorkbenchState 与重启路径都要用同一个旧库路径")
-
-
-def test_workbench_does_not_guess_legacy_db():
-    """工作台不得再 try 导入 WIN11_WORKSTATION（模块并不导出）。"""
-    src = open(os.path.join(os.path.dirname(os.path.dirname(
-        os.path.abspath(__file__))), "scam", "server.py"),
-        encoding="utf-8").read()
-    assert "from .win11_convergence import WIN11_WORKSTATION" not in src
-
-
-def test_module_does_not_export_workstation():
-    """固定事实：win11_convergence 不导出 WIN11_WORKSTATION。"""
-    assert not hasattr(wc, "WIN11_WORKSTATION"), (
-        "若改为导出，请重新评估工作台的猜路径回退")
+    assert "legacy_zone_db = LINUX_NVR.default_db()" in src
+    # 3 处=正常路径 WorkbenchState + _merge_saved_zones + 质量门空态分支
+    # 的 WorkbenchState（Plan A：零启用相机空态也必须用同一旧库，
+    # 2026-12-08）——同一旧库合同扩展到第三址，语义不变。
+    assert src.count("legacy_db=legacy_zone_db") == 3, (
+        "启动恢复/WorkbenchState/空态分支都要用同一个旧库路径")
 
 
 def test_entry_constructed_workbench_reads_legacy(monkeypatch, tmp_path):

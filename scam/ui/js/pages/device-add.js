@@ -56,9 +56,6 @@ function sourceCards() {
       'data-testid': `source-${option.key}`,
       onclick: () => {
         sourceKind = option.key;
-        if (sourceKind === 'camera' && !String(sourceValue).trim()) {
-          sourceValue = '0';
-        }
         testResult = null;
         render();
       },
@@ -137,24 +134,14 @@ function addressField() {
     });
     wrap.appendChild(h('div.input', null, h('span.mono', null, input)));
   } else {
-    if (!String(sourceValue).trim()) sourceValue = '0';
     wrap.appendChild(h('span.label', { text: t('devicesAdd.localLabel') }));
     const input = h('input', {
-      type: 'text', value: sourceValue,
+      type: 'text', value: sourceValue || '0',
       placeholder: t('devicesAdd.localPlaceholder'),
       'data-testid': 'source-address',
       oninput: (event) => { sourceValue = event.target.value; paintFooter(); },
     });
     wrap.appendChild(h('div.input', null, input));
-    wrap.appendChild(h('div.row', { style: { marginTop: '8px', gap: '8px' } },
-      ...[
-        ['0', t('setup.localQuick0')],
-        ['1', t('setup.localQuick1')],
-      ].map(([idx, label]) => h('button.chip', {
-        type: 'button',
-        class: String(sourceValue).trim() === idx ? 'on' : null,
-        onclick: () => { sourceValue = idx; render(); },
-      }, label))));
     wrap.appendChild(h('div.hint', { style: { marginTop: '8px' } },
       icon('info', 'sm'), h('span', { text: t('devicesAdd.localHint') })));
   }

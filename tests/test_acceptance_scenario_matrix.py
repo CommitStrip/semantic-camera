@@ -14,8 +14,8 @@ TESTS = Path(__file__).resolve().parent
 
 #: 设计 §9 要求覆盖的验收场景 → 期望存在的测试关键词
 SCENARIOS = {
-    "静止": ("test_win11_convergence", "test_convergence_understanding"),
-    "无对象纯运动": ("test_win11_convergence", "test_event_projector"),
+    "静止": ("test_nvr_runtime", "test_convergence_understanding"),
+    "无对象纯运动": ("test_nvr_runtime", "test_event_projector"),
     "缓慢变化": ("test_event_projector", "test_convergence_detection"),
     "光照/阴影": ("test_convergence_detection", "test_vus_adapter"),
     "门开关": ("test_convergence_rule_notify", "test_convergence_detection"),
@@ -25,7 +25,7 @@ SCENARIOS = {
     "断流恢复": ("test_convergence_safety",),
     "模型不可用/挂起": ("test_convergence_understanding",
                         "test_understanding_worker"),
-    "正常停止": ("test_win11_convergence", "test_convergence_crash_recovery"),
+    "正常停止": ("test_nvr_runtime", "test_convergence_crash_recovery"),
     "异常退出与重启": ("test_convergence_crash_recovery",),
     "旧库导入": ("test_history_import", "test_history_import_real"),
 }

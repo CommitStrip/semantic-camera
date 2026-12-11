@@ -17,7 +17,7 @@ from scam.event_projector import EventProjector
 from scam.event_store import EventStore
 from scam.observation import Observation
 from scam.understanding_worker import UnderstandingWorker
-from scam.win11_convergence import _build_policy_config
+from scam.nvr_runtime import _build_policy_config
 
 
 FRAME = np.full((480, 640, 3), 90, dtype=np.uint8)   # 低于 640×360 的帧不送模型

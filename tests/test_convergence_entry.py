@@ -7,14 +7,13 @@ import time
 
 import pytest
 
-import scam.win11_convergence as conv
+import scam.nvr_runtime as conv
 
 
 @pytest.fixture(autouse=True)
 def _isolated_app_data(tmp_path, monkeypatch):
-    """入口会打开默认数据目录下的旧库（区域、工作台）；测试必须指向临时
-    目录，绝不能碰用户真实的 %LOCALAPPDATA%\\semantic-camera。"""
-    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "appdata"))
+    """入口在隔离工作目录里运行：默认数据落点只落在 tmp。"""
+    monkeypatch.chdir(tmp_path)
 
 
 def _config(tmp_path):
@@ -57,9 +56,21 @@ def test_default_entry_uses_convergence_runtime(tmp_path, monkeypatch):
     assert FakeRuntime.created[0].event_db == str(tmp_path / "events.db")
 
 
-def test_legacy_flag_rejected_cleanly(tmp_path):
+def test_legacy_flag_routes_to_old_runtime(tmp_path, monkeypatch):
+    import scam.nvr as nvr
+
+    seen = {}
+
+    def fake_legacy(argv, *, edition=None):
+        seen["argv"] = list(argv)
+        seen["edition"] = edition
+        return 0
+
+    monkeypatch.setattr(nvr, "main", fake_legacy)
     code = conv.main(["--config", str(_config(tmp_path)), "--legacy"])
-    assert code == 2
+    assert code == 0
+    assert seen["edition"] == "linux-nvr"
+    assert "--legacy" in seen["argv"]
 
 
 def test_missing_config_returns_error(tmp_path):

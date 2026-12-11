@@ -21,7 +21,7 @@ from scam.event_store import (
 )
 from scam.observation import Observation
 from scam.recording_refs import record_event_refs
-from scam.win11_convergence import ConvergenceRuntime
+from scam.nvr_runtime import ConvergenceRuntime
 
 
 def _open_and_close_event(store: EventStore, camera_id: str, t_start: float, t_end: float) -> str:

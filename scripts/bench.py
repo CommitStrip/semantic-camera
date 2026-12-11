@@ -125,7 +125,7 @@ def bench_chain(source, *, model_path, seconds=60.0, conf=0.20,
     import sqlite3
     import tempfile as _tempfile
     _ensure_path()
-    from scam.win11_convergence import build_runtime
+    from scam.nvr_runtime import build_runtime
 
     work = Path(_tempfile.mkdtemp(prefix="scam-bench-"))
     db = work / "events.db"

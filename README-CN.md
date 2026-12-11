@@ -1,240 +1,204 @@
 <div align="center">
 
-<img src="docs/logo.svg" width="160" alt="语义摄像头 — Semantic Camera"/>
+<img src="docs/logo.svg" width="104" alt="语义摄像头"/>
 
-[**English**](README.md) · 简体中文 · [Windows 使用说明](docs/windows-user-guide.md)
+# 语义摄像头 v2
 
-[![CI](https://github.com/CommitStrip/semantic-camera/actions/workflows/ci.yml/badge.svg)](https://github.com/CommitStrip/semantic-camera/actions/workflows/ci.yml)
+**预算受控的端侧语义视频事件运行时 —— Linux NVR 版**
+
+A budget-aware semantic video event runtime for Linux NVR
+
+[![CI](https://github.com/CommitStrip/semantic-camera/actions/workflows/ci.yml/badge.svg)](https://github.com/CommitStrip/semantic-camera/actions)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-0.2.1-blue)](https://github.com/CommitStrip/semantic-camera/releases)
-[![Tests](https://img.shields.io/badge/tests-4400%2B%20passed-brightgreen)](https://github.com/CommitStrip/semantic-camera/actions)
+[![Tests](https://img.shields.io/badge/tests-3826%20passed%2C%2031%20skipped-brightgreen)](tests/)
 
-**把摄像头画面里的"发生了什么"记成事实 · Turn what happens on camera into facts**
+[**简体中文**](README-CN.md) · [**English**](README.md)
 
 </div>
 
 ---
 
-摄像头只负责**看见**，不负责说清发生了什么。语义摄像头把画面里发生的事记成**可追溯、可审计的事件**，全程在本机完成——每条记录都能与产生它的画面逐帧核对。
+监控摄像头只是"眼睛"——看得见但看不懂。我们给它装上大脑，但这个大脑必须同时满足三个苛刻条件：**快**（报警 ≤ 1 秒）、**省**（长期使用几乎不花钱）、**听话**（一切规则由管理员定义，系统绝不自作主张）。
 
-设计原则是**事件是事实，模型输出是补充**：快路径（帧差门控 + 目标检测）无论是否配置规则都会发现并记录事件，规则只决定什么值得告警；视觉语言模型可以为进行中的事件追加明确标注的描述，但**永远不能关闭事件、压制提醒或解除告警**。
+核心思想：**事件是一等公民；不确定性模型被确定性工程包裹**。快系统（帧差门控 + RTMDet 检测）无论是否配置规则都会发现并记录事件；管理员规则只决定什么值得额外关注与告警。慢系统（本地 VLM）为进行中的事件追加**明确标注的补充描述**——它永远不能改写已记录的事实、压制提醒或解除告警。
 
 ## ✨ 核心特性
 
-- **无规则事件发现**——帧差门控 + 目标检测自动发现变化并落库，不配圈选、不配规则也照常记录。规则只负责"值不值得告警"。
-- **快路径零模型**——告警链路只有检测 + 网格规则，理解模型完全不参与，断模型不影响值守。
-- **事件事实不可变**——初始观察写入后只追加不改写；后续理解为版本化追加，历史版本随时可回看对照。
-- **提醒双事实**——"客户端已显示"（自动回执）与"用户已确认"（主动点击）分离，均持久化、幂等、重启保持。
-- **崩溃不丢账**——启动时按最后活动时刻收口遗留记录，宽限窗后做一次性 CAS 复核，补账恰一次。
-- **证据可核对**——事件留存的画面证据与其记录的事实可逐条对照，篡改可被逐字节检出。
-- **首次环境基线**——向导式版本化场景基线，原始画面哈希核验，历史端点可回看。
-- **隐私默认不出机**——SQLite、证据、录像、模式档案全部本机；工作台只监听回环，无认证也不对外。
-- **单机可交付**——WebView2 桌面壳 + PyInstaller 冻结后端 + Inno Setup 安装器，装一个包即可运行。
+- **无规则事件发现**——每次出现都成为可追溯的事件事实（开始 / 结束与原因 / 不可变的初始观察），零圈选零规则也照常工作
+- **事实性提醒优先**——每个事件产生一条事实性提醒；工作台把「客户端已显示」（自动回执）与「用户确认」（主动点击）分开，两者均持久化、重启保持
+- **进行中语义更新，安全标注**——本地 VLM 为进行中事件追加版本化描述（v2、v3…），观察/推断分栏；每个模型版本都呈现为「模型补充描述，可能有误，待结合证据核对」，绝不能取消事件或告警
+- **快慢分层**——T0 门控逐帧 0.4ms → T1 检测运动触发 → 告警路径零模型时延；慢系统在预算内工作
+- **网格圈选**——方格点选，管理员画格子定义重点管理区域
+- **自定义报警模板**——结构条件实时比对
+- **可选图片理解**——可选择本地模型或显式配置云端图片 API；云端需同意外发采样图片与提示，并可能产生服务费用。启用后运行时按配置请求，不是每次另弹确认。
+- **首次环境基线**——向导式版本化场景基线，原始画面哈希核验；识别绝不自动运行、绝不自动变成规则
+- **事件即用即归档**——SQLite 全程可审计；工作台仅监听本机回环
 
-## 📦 安装
+## 🧭 产品版本
 
-### 桌面安装包（普通用户）
+| 版本 | 独立入口 | 产品重点 | 发布门禁 |
+|---|---|---|---|
+| Linux NVR 版 | `python -m scam.linux_nvr` | 常驻服务、多相机、录像、远程运维、24h 稳态 | Linux CI + systemd + 真机浸泡 |
 
-从 [Releases](https://github.com/CommitStrip/semantic-camera/releases) 下载
-`SemanticCamera-Setup-0.2.1.exe`，双击安装。默认安装到
-`{localappdata}\Programs\SemanticCamera`；也可以改选其他目录，选到
-`Program Files` 这类受保护位置时会以管理员身份重新安装，装完照常可用。
-不装服务、不开机自启。
+各入口共享 `scam` 领域核心，但入口、默认值与部署链分别维护。`python -m scam.nvr` 仅为旧部署兼容入口。
 
-> ⚠️ 安装包**未签名**，Windows 会提示未知发布者；当前使用安装器的**测试身份**构建。
+Linux 运维见[运维 Runbook](docs/linux-operations-runbook.md)。
 
-### 从源码安装（开发者）
+## 🚀 快速开始
+
+### 安装
 
 ```bash
 git clone https://github.com/CommitStrip/semantic-camera.git
 cd semantic-camera
-python -m venv .venv && . .venv\Scripts\activate
-
-pip install -e ".[detect,vision]"    # 核心只需 numpy；此二者为检测与视频解码
-pip install -e ".[discover]"         # 可选：局域网摄像头发现（WS-Discovery）
-pip install -e ".[mqtt]"             # 可选：通知出口
-pip install -e ".[local-model]"      # 可选：本地 VLM 理解栈（torch/torchvision/transformers）
+python -m venv .venv && . .venv/bin/activate
+pip install -e ".[detect,vision]"                   # 领域核心只依赖 numpy；此二者为检测与视频解码
+# 可选：pip install -e ".[discover]"   局域网摄像头发现（WS-Discovery）
+# 可选：pip install -e ".[mqtt]"       通知出口
 ```
 
-Windows 开发者也可用 `deploy/install-win11.ps1` 走同一条路径：检查 Python ≥ 3.10、
-创建 `.venv`、装好依赖、准备 `%LOCALAPPDATA%\semantic-camera` 数据目录并生成
-`start-nvr.bat`。
-
-### 系统依赖
-
-| 组件 | 用途 | 安装包是否自带 |
-|---|---|---|
-| .NET 8 Desktop Runtime | 桌面壳 | **自带。** 壳按自包含方式发布，运行时在发布目录内 |
-| Microsoft Edge WebView2 Evergreen | 桌面壳界面 | **自带。** 安装器随包分发官方引导程序，安装期静默安装；已装则跳过 |
-| Python 3.10+ | 仅源码安装路径 | **不带。** PyInstaller 包内嵌解释器 |
-| Inno Setup 6 | 编译安装器 | **不带，仅编译期需要** |
-
-## 🧠 模型——决定有没有事件的那一步
-
-**没有检测模型就不会产生事件与提醒。** 这是值守的前提，不是可选项。
+检测与嵌入**权重不随包分发**，用脚本取用：
 
 ```bash
-python scripts/fetch_models.py --list                       # 清单与就位状态
-python scripts/fetch_models.py --model rtmdet-n-person      # 下载并按冻结哈希校验入位
+python scripts/fetch_models.py --list                              # 清单与就位状态
+python scripts/fetch_models.py --model rtmdet-n-person             # 下载并按冻结哈希校验入位
+python scripts/fetch_models.py --verify-local <路径> --expect <sha256>   # 自行导出的权重校验
 ```
 
-只有 SHA-256 对上才会落位，不一致直接拒绝。装好后在工作台的**模型管理**面板里选用
-`rtmdet-n-person`。用自己的权重：`python scripts/fetch_models.py --verify-local <路径> --expect <sha256>`。
-
-要构建随包内置模型的发行包，必须有 `packaging/MODEL-PROVENANCE.json`（名称/版本/
-URL/许可/SHA-256/来源缺一不可），否则 `build_win11.py --with-model` 直接拒绝构建。
-
-可选的理解模型**不随包分发**，需自备并遵守上游许可。本地理解走的是通用
-Hugging Face transformers 通道（`AutoProcessor` + `generate`），**不绑定某个
-模型族**：千问视觉模型（Qwen-VL / Qwen2.5-VL / Qwen3-VL）、InternVL、MiniCPM-V
-等标准接口模型都能接，换模型通常不需要改代码。
-
-路径必须显式配置，程序不内置默认路径。本地推理不出网。
+模型管理一条命令一步，工作台的 **模型管理** 面板提供同样的下载、验证、选用：
 
 ```bash
 python scripts/model.py list                 # 有哪些、装没装、许可、缺哪个依赖
-python scripts/model.py setup internvl-1b    # 清单内模型：下载 → 写配置 → 真跑一次推理
+python scripts/model.py setup internvl-1b    # 下载 → 写配置 → 真跑一次推理
+python scripts/model.py verify internvl-1b   # 再跑一次推理（首次含加载）
 python scripts/model.py doctor               # 体检当前配置并真跑一次
+python scripts/model.py use-cloud --base-url <地址> --model <模型名>
 ```
 
-清单之外的模型（例如自己下载的千问视觉模型）不走 `pull`：把目录填进工作台模型面板
-即可，见下一段。
+`setup` 会打印实测的首次调用耗时（含加载）、稳态耗时，以及模型对双色探针图的
+**实际回答**——只加载不回答的模型会判失败，不会静默通过。工作台里的下载与验证
+是后台任务，慢下载不会把页面卡到超时，也不会被点两次同时写同一个目录。
 
-本地模型的接入顺序：把千问视觉模型（或其它标准接口模型）下载到本机，在工作台
-**设置**页的模型面板里填入目录并选中，会自动登记为可选模型。`scripts/model.py`
-是同一套能力在命令行里的入口，适合批量或自动化场景。
+可选的本地语义模型（L2 关系模型、L3 视觉语言模型）**不随本仓库分发**，
+需自行提供并遵守其上游许可：InternVL3.5（Apache-2.0）、RelateAnything
+（AGPL-3.0 及其模型条款）。模型路径必须显式配置，程序不内置任何默认路径。
 
-本机实测参考：本地视觉模型在 CPU 上约 2.8 秒/帧，分辨率不影响耗时，并行无收益；
-云端视觉模型约 5 秒/帧。选本地还是云端，看你要不要外发画面。
+相机配置从 [`cameras.example.json`](cameras.example.json) 起步——复制为
+`cameras.json` 后替换占位来源。真实 `cameras.json` 已被 Git 忽略，不得提交。
 
-检测器精度（单段真实夜间画面 1259 帧，阈值 0.30）：**有人帧漏检 11%、空场景误报
-2.9%**，CPU 上约 96–105 fps。人贴画面边缘、躺倒跪伏容易漏检——**不具备跌倒检测能力**。
-单段素材不是全场景结论。
-
-## 🚀 快速开始
+### Linux NVR
 
 ```bash
-# 1. 启动值守（首次会打开接入向导，摄像头地址等由向导写入用户目录）
-python -m scam.win11
-
-# 桌面应用同理，双击 语义摄像头.exe 即走同一入口
-
-# 2. 浏览器打开工作台（仅回环，远程走 SSH 隧道）
-#    http://127.0.0.1:8600
-ssh -L 8600:127.0.0.1:8600 <主机>
-
-# 3. 验收与测量
-python scripts/measure_report.py --db %LOCALAPPDATA%/semantic-camera/storage/events-v3.db
-python scripts/pkg_soak.py --exe build/staging/语义摄像头.exe   # 发行包独立运行验收
+python -m scam.discover        # 发现局域网摄像头（写入 cameras.json 草稿）
+# 编辑 cameras.json：填 RTSP 地址与凭证
+python -m scam.linux_nvr       # 启动值守 + 工作台
+# 浏览器打开 http://127.0.0.1:8600
+# 工作台默认只监听本机、不带鉴权，不暴露局域网；
+# 远程访问：ssh -L 8600:127.0.0.1:8600 <NVR> 后开同一地址
 ```
 
-## 🏗️ 工作原理
+### NVR 部署（systemd）
 
-```mermaid
-flowchart LR
-    SRC["视频 / RTSP / 摄像头"] --> GATE["T0 门控<br/>帧差 · 亚毫秒"]
-    GATE -->|有变化| DET["T1 检测<br/>RTMDet · 运动触发"]
-    DET --> RULE["裁决<br/>网格规则 · 告警 ≤1s · 零模型"]
-    DET --> OBS["对象观察<br/>源帧身份 · 证据"]
-    RULE --> FACT["📋 事件事实<br/>不可变初始观察"]
-    OBS --> FACT
-    FACT --> UI["🖥 工作台<br/>时间线 · 详情 · 提醒"]
-    FACT -.->|出厂关闭| L2["T2a/b 关系与理解<br/>嵌入比对 · VLM"]
-    L2 -.->|追加，不改写| FACT2["补充描述<br/>版本化 · 标注可能有误"]
-    FACT2 --> UI
+```bash
+bash deploy/install.sh
+sudo systemctl enable --now scam-nvr
 ```
 
-| 层 | 内容 | 默认 | 说明 |
-|---|---|---|---|
-| T0 | 帧差门控 | **开** | 逐帧亚毫秒，决定要不要看 |
-| T1 | 目标检测（RTMDet） | **需模型** | 缺模型只跑门控，不产生对象 |
-| 裁决 | 网格规则告警 | **开** | 结构条件，告警路径零模型 |
-| 事实 | 事件事实 + 初始观察 | **开** | 不可变、可审计、带证据 |
-| T2a | 嵌入比对（关系） | 关 | 需显式开启且模型材料就位 |
-| T2b | VLM 深理解 | 关 | 需本机模型或显式云端端点 |
-| T3 | 习惯化沉淀 | 关 | 降低长期理解调用量 |
+升级、回滚与备份恢复见[运维 Runbook](docs/linux-operations-runbook.md)（破坏性步骤逐条人工确认）。
 
-## 📁 仓库结构
+## 🏗️ 架构
 
 ```
-scam/                      领域核心（纯 Python，141 个模块）
-  gate.py                  T0 帧差门控（含轨迹判据）
-  motion_verdict.py        门控拿不准时由理解模型判"值不值得记"
-  rtmdet_detector.py       T1 RTMDet 检测适配
-  convergence_factory.py   运行时装配（L1—L4 统一在这里接线）
-  win11_convergence.py     值守运行时（相机、事件、理解、推送）
-  verdict.py, zones.py     网格裁决与区域
-  db.py                    SQLite schema（四层事件真值）
-  event_store.py           事件库（迁移钉版、幂等、生命周期）
-  event_projector.py       观察 → 事件事实投影
-  evidence.py              证据资产（哈希、引用、围栏）
-  server.py, server_routes.py, server_state.py   工作台 HTTP（API + 内嵌界面）
-  ui/                      工作台前端（原生 JS，无构建链）
-  recorder.py              分段录像（默认关闭）
-  understanding_worker.py  理解 worker（逐段描述、时间线、L4 汇总）
-  understanding_layers.py  L3/L4 分层编排与事件内增量理解
-  l3_narrative.py          L4 叙事（按整条时间线汇总）
-  hf_vlm.py                通用 transformers 视觉模型通道（不限模型族）
-  local_openai_l3.py       本机 OpenAI 兼容端点（Ollama / llama.cpp）
-  l2_unlimited_svg.py      L2 视觉结构增强（MIT）
-  slow_path.py             慢系统抽象
-  win11*.py                Windows 交付链：入口、收敛运行时、桌面壳桥、
-                           首次设置、L2/L3/L4、验收
-desktop/win11/             WebView2 桌面壳（C#，自包含发布）
-packaging/                 PyInstaller 构建、Inno Setup 安装器、第三方声明
-deploy/                    Windows 安装/启动脚本、R3 原生重启验收包装
-scripts/                   模型获取与校验、验收、测量、长稳与基准工具
-tests/                     pytest 用例（4400+）
-docs/                      Windows 使用说明、logo
+RTSP 摄像头
+   │ FrameSource（VUS 优先，缺 VUS 自动回退 cv2）
+   ▼
+┌─────────────────── 快系统（逐帧，零模型） ───────────────────┐
+│ T0 帧差门控(0.4ms) → T1 RTMDet(运动触发 / 定时巡检)          │
+│ → 跟踪确认 → 网格判定 → 四态裁决 → 告警 ≤ 1s                │
+└──────────────────────────────────────────────────────────────┘
+   ▼ 运动触发
+┌─────────────────── 慢系统（预算制，新异才介入） ──────────────┐
+│ 唯一执行核心：认领 CAS · 整份快照 CAS · 待办水位单一真值      │
+│ T2a V-JEPA 嵌入比对 → 已知模式自命名（零 VLM 调用）          │
+│ T2b VLM 命名 → 新异事件建档                                   │
+└──────────────────────────────────────────────────────────────┘
+   ▼
+SQLite 全程可审计
 ```
 
-## ⚠️ 已知未完成
+## 📊 实测数据
 
-1. **安装包未签名，且当前使用测试身份。** 脚本定义 `Default` 与 `Test` 两套应用身份；
-   当前包用 `Test`，以独立名称、安装目录与卸载登记安装，不能代替正式发布。
-2. **真机理解质量未验收。** 样本量极小（3 条描述 / 40 帧 / 1 fps），理解质量门仍开放。
-3. **L2 增强净收益方向未定。** 多轮同条件对照的墙钟差符号来回跳，不宣称省钱也不宣称加速。
-4. **24 小时长跑未验证。** 双相机与真实 RTSP 的 L3/L4 端到端同样未验证；真实摄像头
-   只实测到 L1/L2。
-5. **Windows 系统通知未接通。** 目前只有工作台页面横幅 + 自动回执。
-6. **工作台仅监听 127.0.0.1、无认证。** 远程访问需 SSH 隧道。
-7. **模型描述不作为事实。** 界面一律标注"模型补充描述，可能有误，待结合证据核对"；
-   模型文本不能关闭事件、压制提醒或解除告警。
-8. **三项测试失败为既有问题**（与本仓库首个版本无关）：2 项浏览器用例缺
-   `SCAM_CANDIDATE_SCREENSHOT_DIR` 环境变量；1 项事件库水位断言数值不符。
+| 指标 | 数值 | 口径与条件 |
+|---|---|---|
+| 测试 | **3826 passed / 31 skipped / 1 xfailed** | 全量测试（2026-10-31，`faeb2691`）；CI 另有 Linux 3.10 / 3.12。跳过项为环境依赖（本地模型快照、符号链接策略、可选浏览器）；xfailed 是已记录的限制，不是静默通过 |
+| 告警延迟（结构条件触发） | **≤ 1s** | `tests/test_monitor.py` 端到端断言：目标进入管理格后 1 秒内必须告警（合成帧 + 检测判定路径） |
+| T0 帧差门控 | **0.39ms/帧**（P95 0.43ms） | 1080p → 96×54 灰度 → 门控判定，纯 Python；实测 199 帧 |
+| T1 检测 | RTMDet-n ONNX（Apache-2.0），输入 320×320，CPU 上约 96–105 fps | 权重不随包分发，用 `scripts/fetch_models.py` 取得。单段真实夜间画面人工真值对照（1259 帧，前 400 帧有人、437 帧后为空场景），阈值 0.30：**有人帧漏检 11%、空场景误报 2.9%**。已知局限：人贴画面边缘、躺倒跪伏会漏检——**不具备跌倒检测能力** |
+| 客户端显示时延（探索性） | 5 样本：2.4–9.5s | 仅统计浏览器页面活跃轮询期间（3s 周期）；样本量不足以出百分位——探索性数据，非稳态结论 |
 
-## 🔒 隐私边界
+## ✅ 质量门禁
 
-- 默认数据不出本机：SQLite、证据、录像、模式档案全部留在本机。
-- 云端图片理解需显式配置并同意外发采样图片与提示，可能产生服务费用；启用后按配置
-  请求，不是每次另弹确认。本地推理不需要云端 API。
-- 通知出口（MQTT / webhook）只在管理员显式配置后启动，载荷为最小化固定 schema
-  （无凭据、无路径）。
-- `cameras.json` 含摄像头凭据，已被 Git 忽略，绝不能提交。
+CI 的 Linux 作业（[工作流](.github/workflows/ci.yml)）：
 
-## ↩️ 卸载与回滚
+- **test（Linux，Python 3.10 与 3.12）**——部署脚本语法（`bash -n`）、systemd unit 单一真值渲染 + `systemd-analyze verify`、全量测试（含 Linux 服务级 smoke）、Linux NVR 版本契约、发布打包门（敏感面双闸 + 可复现打包自检）
 
-- 从 Windows「已安装的应用」卸载。用户数据 `%LOCALAPPDATA%\semantic-camera`
-  **不会被删除**；外部模型、录像与自定义路径不在安装器管理范围内，一并保留。
-- 回滚 = 回到旧版目录或旧包重新启动。数据库不回写：schema 迁移只前向，拒绝降级写入。
-- 配置与数据跟代码解耦，升级或回滚都不会触碰它们。
+历史 CI 结果不代表当前源码或二进制包的状态；应针对实际使用的版本执行检查。
+
+## 📁 项目结构
+
+```
+scam/                    领域核心（纯 Python）
+  config.py              场所档案 fail-closed 校验
+  gate.py                T0 帧差门控
+  detector_base.py       检测器共用设施（会话、类别表、NMS）
+  rtmdet_detector.py     T1 默认检测器（RTMDet ONNX）
+  track.py               跟踪确认
+  zones.py               网格圈选
+  verdict.py             四态裁决
+  monitor.py             快系统值守循环
+  source.py              相机源（VUS 优先，cv2 回退）
+  db.py                  SQLite 持久层（事件事实/描述/提醒/升级/基线/区域）
+  事件事实层             无规则事件发现、不可变 v1 初始观察、事实性提醒、
+                         崩溃窗口启动补账
+  environment.py         首次环境基线
+  evidence.py            证据索引与路径围栏
+  server.py              工作台 HTTP（仅回环）
+  sinks.py notify.py     告警出口与通知出口（webhook / MQTT，可选）
+  recorder.py            分段录像与保留清理
+  slow_core.py           慢系统唯一执行核心
+  health.py nvr.py       健康水位；常驻入口
+  linux_*.py             运维线：主机体检、备份、升级、回放、浸泡、部署单元渲染
+  models.py              VLM 双通道（本地 / 云端，显式 opt-in）
+scripts/                 验收、模型获取与校验、离线测量报告
+tests/                   pytest（1400+ 用例）
+docs/                    运维 Runbook
+```
+
+`scripts/measure_report.py` 可把任意事件数据库转为只读的时延/事实测量报告
+（时钟来源感知、完整性核对、可重建）。
+
+## 📖 文档
+
+| 文档 | 内容 |
+|---|---|
+| [运维 Runbook](docs/linux-operations-runbook.md) | 安装 / 升级 / 回滚 / 备份恢复（含人工确认点） |
+
+## ⚠️ 已知限制（诚实清单——v0.1.0-beta）
+
+- **完整实机语义闭环尚未验收**：取流、对象检测和关系推理已有分项证据，但不能据此宣称当前包的模型质量或完整用户闭环通过；
+- **语义描述作为辅助信息**：界面将模型输出呈现为未核实补充，保留原始事件与关键帧供人工复核；模型文本不能关闭事件、压制提醒或解除告警；
+- Linux 原生运维链路、24 小时浸泡与隐私网络审计**未验证**；双相机与长时间运行证据待补；
+- 录像**默认关闭**；需要片段证据时按相机显式开启；
+- 检测与嵌入权重不随包分发（`scripts/fetch_models.py`），哈希冻结前 fail-closed 拒绝自动下载；
+- 工作台为单管理员回环形态：无认证、无多用户，远程访问走 SSH 隧道。
 
 ## 🙏 致谢
 
-- [vus / video-understanding-skill](https://github.com/CommitStrip/video-understanding-skill)——
-  变化观察的上游（本项目唯一上游：VUS）。
-- [RTMDet](https://github.com/open-mmlab/mmdetection)——目标检测。权重按各自许可单独分发，
-  路径由使用者显式配置。
-- [Transformers](https://github.com/huggingface/transformers)（Apache-2.0）——本地视觉模型
-  的通用接入层：`AutoProcessor` + `generate`，可接千问视觉模型（Qwen-VL 系列）、
-  InternVL、MiniCPM-V 等标准接口模型，不绑定单一模型族。权重不随包分发，
-  各自遵守上游许可。
-- [Unlimited-SVG](https://github.com/PaddlePaddle/PaddleMIX)（MIT）——L2 视觉结构增强。
-- [RelateAnything / relsgg](https://huggingface.co/maelic/relsgg-vits16plus)（AGPL-3.0 及其
-  模型条款）——可选的 L2 关系后端，不随包分发。
-- [OpenCV](https://opencv.org/)（Apache-2.0）、[onnxruntime](https://github.com/microsoft/onnxruntime)（MIT）、
-  [SQLite](https://sqlite.org/)（Public Domain）、[Inno Setup](https://jrsoftware.org/isinfo.php)。
+- [VUS](https://github.com/CommitStrip/video-understanding-skill) —— 唯一上游：感知、预算机制、流服务全部复用
+- [RTMDet](https://github.com/open-mmlab/mmdetection) —— 人员检测模型（Apache-2.0）
+- [ollama](https://ollama.com) —— 本地 VLM 推理
+- [Meta AI](https://ai.meta.com) —— V-JEPA 2 视频表征模型（CC-BY-NC 4.0）
 
 ## License
 
-MIT © 2026
+项目代码采用 MIT，见 [LICENSE](LICENSE)。第三方代码、模型权重和其他资产分别适用其条款；项目许可证不代表整包第三方资产均可无条件再分发。

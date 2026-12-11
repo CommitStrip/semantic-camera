@@ -4,12 +4,11 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "scam"
-version = "0.2.1"
-description = "语义摄像头 —— Windows 11 上的场所语义值守层（唯一上游：VUS）"
+version = "0.1.0"
+description = "语义摄像头 —— Linux NVR 场所语义事件运行时（唯一上游：VUS）"
 requires-python = ">=3.10"
 dependencies = [
     "numpy",
-    "psutil; sys_platform == 'win32'",
 ]
 
 [project.optional-dependencies]
@@ -23,8 +22,7 @@ mqtt = ["paho-mqtt"]
 dev = ["pytest"]
 
 [project.scripts]
-scam-win11 = "scam.win11:main"
-scam-win11-preflight = "scam.win11_acceptance:main"
+scam-linux-nvr = "scam.linux_nvr:main"
 
 [tool.setuptools.packages.find]
 include = ["scam*"]

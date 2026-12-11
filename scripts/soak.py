@@ -99,7 +99,7 @@ def _ensure_repo_on_path():
 def run_soak(*, seconds=60.0, sample_s=5.0, interval_s=0.05,
              merge_gap_s=0.5, quiesce_s=1.0, work_dir=None):
     _ensure_repo_on_path()
-    from scam.win11_convergence import ConvergenceRuntime
+    from scam.nvr_runtime import ConvergenceRuntime
 
     work = Path(work_dir) if work_dir else Path(
         __import__("tempfile").mkdtemp(prefix="scam-soak-"))

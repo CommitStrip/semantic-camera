@@ -40,7 +40,7 @@ class BoomProvider:
 
 
 def test_warmup_failure_is_reported_not_raised():
-    from scam.win11_l3_backend import LocalTransformersL3Backend
+    from scam.l3_backend import LocalTransformersL3Backend
     backend = LocalTransformersL3Backend(provider=_FakeHolder(BoomProvider()))
     result = backend.warmup()
     assert result["ok"] is False

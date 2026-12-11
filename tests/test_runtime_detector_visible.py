@@ -57,11 +57,11 @@ class _Env:
     def make(self, cameras):
         from scam.event_store import EventStore
         from scam.server import WorkbenchState
-        from scam.win11_convergence import build_runtime
+        from scam.nvr_runtime import build_runtime
 
         db = str(self.tmp / ("events_%d.db" % len(self.created)))
         venue = {"version": "0.3", "policy_defaults": "generic",
-                 "venue": "win11-workstation", "cameras": cameras}
+                 "venue": "workstation", "cameras": cameras}
         runtime = build_runtime(venue, cameras, event_db=db,
                                 baseline_db=str(self.tmp / "base.db"))
         runtime.start()

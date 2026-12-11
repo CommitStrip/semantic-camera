@@ -14,9 +14,8 @@ import pytest
 
 @pytest.fixture()
 def isolated_secrets(tmp_path, monkeypatch):
-    """把密钥目录指向临时目录，避免碰到真实用户数据。"""
-    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
-    monkeypatch.setenv("APPDATA", str(tmp_path))
+    """工作目录与密钥目录一并指向临时目录，写入被隔离，不落仓库或真实用户数据。"""
+    monkeypatch.chdir(tmp_path)
     return tmp_path
 
 
@@ -119,7 +118,7 @@ def test_probe_rejects_incomplete_input():
 def test_wizard_stores_key_as_reference(tmp_path, isolated_secrets):
     """向导收到的密钥要落进本机密钥存储，档案里只出现引用名。"""
     from scam.secrets import get_secret
-    from scam.win11_setup import build_initial_venue
+    from scam.setup_wizard import build_initial_venue
     venue = build_initial_venue({
         "camera_id": "cam1",
         "source_kind": "rtsp",
@@ -216,7 +215,7 @@ def _start_setup_server(tmp_path):
     """起一个真实的本机设置服务，用于端点级测试。"""
     import threading
 
-    from scam.win11_setup import SetupServer, SetupState
+    from scam.setup_wizard import SetupServer, SetupState
     state = SetupState(str(tmp_path / "venue.json"), "tok-test")
     server = SetupServer(state)
     server.shutdown_on_saved = False
@@ -293,7 +292,7 @@ def test_preset_models_are_not_stale():
 def test_setup_mode_payload_shows_verification_date():
     """接口与界面都必须把核对日期显示出来，不能只写在代码注释里。"""
     from scam.cloud_presets import VERIFIED_AT
-    from scam.win11_setup import SetupState, setup_mode_payload
+    from scam.setup_wizard import SetupState, setup_mode_payload
     from tests.ui_assets import copy_flat, read_ui_js
     payload = setup_mode_payload(SetupState("unused", "token"))
     assert payload["preset_verified_at"] == VERIFIED_AT
@@ -398,7 +397,7 @@ def _cloud_payload(extra_l3=None):
 
 def test_wizard_saves_fallback_model_path(isolated_secrets):
     """云端配置必须能保存本地回退模型，否则回退后端永远构建不出来。"""
-    from scam.win11_setup import build_initial_venue
+    from scam.setup_wizard import build_initial_venue
     venue = build_initial_venue(_cloud_payload(
         {"model_path": "D:/models/local-vlm"}))
     assert venue["l3"]["model_path"] == "D:/models/local-vlm"
@@ -406,7 +405,7 @@ def test_wizard_saves_fallback_model_path(isolated_secrets):
 
 def test_wizard_coerces_quota_text_to_int(isolated_secrets):
     """界面传的是文本，落库必须是整数，否则校验会拒绝。"""
-    from scam.win11_setup import build_initial_venue
+    from scam.setup_wizard import build_initial_venue
     venue = build_initial_venue(_cloud_payload(
         {"cloud_max_calls_per_hour": "120",
          "cloud_max_calls_per_day": "2000"}))
@@ -416,7 +415,7 @@ def test_wizard_coerces_quota_text_to_int(isolated_secrets):
 
 def test_wizard_drops_empty_quota(isolated_secrets):
     """留空表示不限，不能写成 0 或空字符串。"""
-    from scam.win11_setup import build_initial_venue
+    from scam.setup_wizard import build_initial_venue
     venue = build_initial_venue(_cloud_payload(
         {"cloud_max_calls_per_hour": "",
          "cloud_max_calls_per_day": ""}))
@@ -425,7 +424,7 @@ def test_wizard_drops_empty_quota(isolated_secrets):
 
 
 def test_wizard_rejects_non_numeric_quota(isolated_secrets):
-    from scam.win11_setup import SetupRejected, build_initial_venue
+    from scam.setup_wizard import SetupRejected, build_initial_venue
     with pytest.raises(SetupRejected):
         build_initial_venue(_cloud_payload(
             {"cloud_max_calls_per_hour": "abc"}))

@@ -433,6 +433,28 @@ CREATE TABLE IF NOT EXISTS candidate_hints (
 );
 CREATE INDEX IF NOT EXISTS idx_candidate_hints_camera
   ON candidate_hints (camera_id, hinted_at DESC);
+
+-- 事件间可逆关联（解法②）：同一动作被静默间隔拆成两个事件时，只在此
+-- 记一条纯关联行——两事件的 event_id、t_start/t_end、归属与编号全部
+-- 零改写，已发通知不重推；可逆=可删（remove_event_link）。理解链可把
+-- 两段材料放在一起看，每张帧仍经 event_observations 标明来自哪个事件。
+-- 纯增量表：CREATE TABLE IF NOT EXISTS 迁移式建表（init_schema 每次打开
+-- 重放 DDL，旧库下一次打开即补齐），不需要版本号推进。
+CREATE TABLE IF NOT EXISTS event_links (
+  link_id     INTEGER PRIMARY KEY AUTOINCREMENT,
+  a_event_id  TEXT NOT NULL,
+  b_event_id  TEXT NOT NULL,
+  kind        TEXT NOT NULL,
+  reason      TEXT,
+  created_at  REAL NOT NULL,
+  FOREIGN KEY (a_event_id) REFERENCES events(event_id),
+  FOREIGN KEY (b_event_id) REFERENCES events(event_id),
+  UNIQUE (a_event_id, b_event_id, kind)
+);
+CREATE INDEX IF NOT EXISTS idx_event_links_a
+  ON event_links (a_event_id, kind);
+CREATE INDEX IF NOT EXISTS idx_event_links_b
+  ON event_links (b_event_id, kind);
 """
 
 #: 迁移后逐表校验的必需列（钉住结构，防残缺建表）。
@@ -472,6 +494,8 @@ _REQUIRED_COLUMNS = {
                         "zone_id", "rule_ref", "status", "first_detected_at",
                         "hinted_at", "threshold_s", "transition_at",
                         "transition_reason", "confirmed_event_id", "payload"),
+    "event_links": ("link_id", "a_event_id", "b_event_id", "kind",
+                    "reason", "created_at"),
 }
 
 _PRE_V12_COLUMNS = {table: columns for table, columns in
@@ -885,9 +909,17 @@ def init_schema(conn):
             conn.execute("PRAGMA foreign_keys=ON")
 
 
+MAX_UNATTACHED_LIMIT = 200
+MAX_CAPACITY_EVICTION_LIMIT = 200
+
+
 class EventStore:
     #: 外推出口名（投递账本按此分渠道记账）。
     NOTIFY_OUTLETS = ("mqtt", "webhook")
+    #: 材料池容量淘汰的**内存账视图**接线点（解法④只读查询用）。
+    #: 淘汰账本无 SQLite 持久化（见 list_capacity_evictions docstring）；
+    #: 缺省 None = 未接内存账，查询如实返回空列表。
+    materials_pool = None
 
     """新运行时事件库的存储端口（投影器唯一的持久化依赖）。
 
@@ -1185,6 +1217,163 @@ class EventStore:
             "SELECT * FROM event_observations WHERE observation_id=?",
             (observation_id,)).fetchone()
 
+    def list_unattached_observations(self, camera_id=None, from_ts=None,
+                                     to_ts=None,
+                                     limit=MAX_UNATTACHED_LIMIT):
+        """未归属观察按时间升序查询（解法③「未归属可查」）。
+
+        未归属 = 尚无 event_observations 归属行的观察——含迟到但对不上
+        任何事件的对象结果。camera_id / from_ts / to_ts 为可选过滤
+        （时间闭区间）；limit 截断取最早一批，上限 MAX_UNATTACHED_LIMIT
+        （调用方传更大值会被收窄，不炸查询）。
+        """
+        capped = max(1, min(int(limit), MAX_UNATTACHED_LIMIT))
+        sql = ("SELECT o.* FROM observations o"
+               " LEFT JOIN event_observations eo"
+               " ON eo.observation_id = o.observation_id"
+               " WHERE eo.observation_id IS NULL")
+        params = []
+        if camera_id:
+            sql += " AND o.camera_id = ?"
+            params.append(str(camera_id))
+        if from_ts is not None:
+            sql += " AND o.observed_at >= ?"
+            params.append(float(from_ts))
+        if to_ts is not None:
+            sql += " AND o.observed_at <= ?"
+            params.append(float(to_ts))
+        sql += " ORDER BY o.observed_at ASC, o.observation_id ASC LIMIT ?"
+        params.append(capped)
+        return self.conn.execute(sql, params).fetchall()
+
+    def max_event_media_offset_s(self, event_id):
+        """事件观察里最大的非空 media_offset_s（解法⑤事件级定位）。
+
+        桌面跳回原片时定位优先级：事件级偏移 > run 级 watermark——事件
+        的观察可能散布在比 run 水印更深的媒体位置。无观察或所有观察都
+        没有媒体偏移时返回 None，调用方如实回退。只读查询，不写任何行。
+        """
+        row = self.conn.execute(
+            "SELECT MAX(o.media_offset_s) AS max_offset"
+            " FROM observations o"
+            " JOIN event_observations eo"
+            " ON eo.observation_id = o.observation_id"
+            " WHERE eo.event_id = ?", (event_id,)).fetchone()
+        if row is None:
+            return None
+        return row["max_offset"]
+
+    def list_capacity_evictions(self, event_id=None, camera_id=None,
+                                limit=MAX_CAPACITY_EVICTION_LIMIT,
+                                ledger=None):
+        """材料池容量淘汰账只读查询（解法④「被选帧丢掉后还能取回」）。
+
+        第一版诚实边界（**不伪造持久化**）：容量淘汰账目前**只存在于
+        ``event_materials.EventMaterialPool`` 的进程内存**（池级
+        ``_evictions`` 与逐事件 ``entry.evictions`` 各自最多 32 条、滚动
+        覆盖），SQLite 没有对应表。本查询扫的是传入的**内存账视图**
+        （``ledger`` 参数，duck-typed：有 callable ``snapshot()``；缺省
+        回退实例属性 ``materials_pool``），不是持久化表。两者都缺席时
+        返回空列表——此时"查无记录"**不等于**"没有淘汰"，调用方
+        （materials/retrieval 端点）须以 gaps=[{"kind":
+        "ledger_unavailable", ...}]（原因写明 ledger_not_persisted）
+        如实披露缺口，不得把查不到说成没有损失。
+
+        已知如实缺口（第一版，随内存账形态如实存在）：
+        - 账本有界且无持久化：滚出 32 条窗口的旧行取不回；池计数
+          ``counts.frames_evicted`` 与可见行数之差即缺口规模，由端点记
+          为 ledger_window_truncated；
+        - ``task_frame_budget`` 原因的淘汰只记在聚合计划账（FramePlan）
+          里，不进池级/事件级账本列表，本查询取不到。
+
+        返回账目行 dict 列表（``snapshot()`` 已深拷贝，再逐行浅拷贝隔离），
+        含 ``reason``/``retrieval_ref``/``media_offset_s``/``segment_path``
+        等定位字段（凡淘汰时输入行已有的定位字段如实保留）；按
+        ``at_mono_ms`` 降序（缺值排后，frame_id 升序保稳定）；
+        event_id/camera_id 可选过滤；limit 收窄到 [1, 200]。只读——
+        不写库、不改池、不解码媒体。
+        """
+        view = ledger if ledger is not None else getattr(
+            self, "materials_pool", None)
+        if view is None or not callable(getattr(view, "snapshot", None)):
+            return []
+        snap = view.snapshot()
+        if not isinstance(snap, dict):
+            return []
+        seen = set()
+        rows = []
+
+        def _collect(candidates):
+            for row in candidates or ():
+                if not isinstance(row, dict):
+                    continue
+                key = (row.get("reason"), row.get("event_id"),
+                       row.get("frame_id"), row.get("material_id"),
+                       row.get("at_mono_ms"))
+                if key in seen:
+                    continue
+                seen.add(key)
+                rows.append(dict(row))
+
+        for page in snap.get("events") or ():
+            if isinstance(page, dict):
+                _collect(page.get("evictions"))
+        _collect(snap.get("recent_evictions"))
+        if event_id:
+            wanted = str(event_id)
+            rows = [row for row in rows if row.get("event_id") == wanted]
+        if camera_id:
+            wanted = str(camera_id)
+            rows = [row for row in rows if row.get("camera_id") == wanted]
+        rows.sort(key=lambda row: (
+            -(row.get("at_mono_ms") if row.get("at_mono_ms") is not None
+              else float("-inf")),
+            str(row.get("frame_id") or "")))
+        capped = max(1, min(int(limit), MAX_CAPACITY_EVICTION_LIMIT))
+        return rows[:capped]
+
+    # ---- 事件间可逆关联（解法②：静默拆分的可逆关联） ----
+
+    def add_event_link(self, a_event_id, b_event_id, kind, reason,
+                       *, commit=True):
+        """登记一条事件间可逆关联；同一 (a, b, kind) 已存在返回 False（幂等）。
+
+        纯关联表：不写 events，不改 event_id/t_start/t_end/归属/编号，
+        已发通知不重推（通知面不在本库）。kind 目前由投影器在 quiesce_gap
+        拆分分支写 'quiesce_split'（reason 带间隔秒数）；可逆=可用
+        remove_event_link 删除。事务内使用传 ``commit=False``。
+        """
+        now = time.time()
+        cur = self.conn.execute(
+            "INSERT OR IGNORE INTO event_links"
+            " (a_event_id, b_event_id, kind, reason, created_at)"
+            " VALUES (?,?,?,?,?)",
+            (str(a_event_id), str(b_event_id), str(kind), reason, now))
+        if commit:
+            self.conn.commit()
+        return cur.rowcount == 1
+
+    def remove_event_link(self, a_event_id, b_event_id, kind, *,
+                          commit=True):
+        """删除一条可逆关联（"可逆"的落地入口）。不存在返回 False，
+        不假装删过；事件行永远不动。"""
+        cur = self.conn.execute(
+            "DELETE FROM event_links WHERE a_event_id=? AND b_event_id=?"
+            " AND kind=?",
+            (str(a_event_id), str(b_event_id), str(kind)))
+        if commit:
+            self.conn.commit()
+        return cur.rowcount > 0
+
+    def list_event_links(self, event_id):
+        """双向列出某事件参与的关联（作为 a 或 b 出现的行），按登记顺序。
+
+        只读；返回原始行（含 link_id/kind/reason/created_at），调用方
+        （如 scam.process_segments.describe_split）自行判定方向。"""
+        return self.conn.execute(
+            "SELECT * FROM event_links WHERE a_event_id=? OR b_event_id=?"
+            " ORDER BY link_id", (str(event_id), str(event_id))).fetchall()
+
     # ---- 证据（阶段 1 最小合同：登记与完整性状态） ----
 
     def upsert_pattern(self, pattern_key, text, *, model_ref=None,
@@ -1476,6 +1665,13 @@ class EventStore:
         return self.conn.execute("SELECT * FROM runs WHERE run_id=?",
                                  (run_id,)).fetchone()
 
+    def list_runs_by_camera(self, camera_id):
+        """按相机列出全部运行行（started_at 升序），供运行并排与回看状态。"""
+        cur = self.conn.execute(
+            "SELECT * FROM runs WHERE camera_id=? ORDER BY started_at, run_id",
+            (camera_id,))
+        return [dict(row) for row in cur.fetchall()]
+
     def update_run_progress(self, run_id, *, watermark_offset_s=None,
                             frames=None, commit=True):
         """推进分析流水位（只增不减）与已处理帧数。"""
@@ -1553,6 +1749,11 @@ class EventStore:
                 "DELETE FROM notification_deliveries WHERE notification_id IN"
                 " (SELECT notification_id FROM notifications"
                 "  WHERE event_id IN (%s))" % marks, chunk)
+            # 可逆关联随事件删除（双向都要清，且必须先于 events 行——
+            # event_links 的外键指向 events，留着会阻断保留期删除）。
+            self.conn.execute(
+                "DELETE FROM event_links WHERE a_event_id IN (%s)"
+                " OR b_event_id IN (%s)" % (marks, marks), chunk + chunk)
             for table in ("event_evidence", "recording_refs",
                           "event_observations", "description_versions",
                           "notifications", "understanding_attempts",

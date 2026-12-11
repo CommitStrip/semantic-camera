@@ -17,9 +17,8 @@ def test_collect_excludes_sensitive_faces():
     lows = [f.lower() for f in files]
     assert any(f.startswith("scam/") for f in files)
     assert "pyproject.toml" in files
-    for forbidden in ("cameras.json", "win11-context", "zcode-context",
-                      "linux-context", "agents.md", ".onnx", "storage/",
-                      "设计稿"):
+    for forbidden in ("cameras.json", "context.md", "agents.md",
+                      ".onnx", "storage/", "设计稿"):
         assert not any(forbidden in low for low in lows), forbidden
 
 

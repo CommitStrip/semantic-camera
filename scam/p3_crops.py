@@ -22,7 +22,7 @@ def build_requests(candidates, boxes_by_ref, *, fallback_labels=None):
     2) 若唯一命中一个标签，用它；
     3) 若命中多个同类框，记录原因跳过（**不猜是哪一张**）。
     """
-    from .win11_l2_crops import CropRequest, is_valid_box
+    from .l2_crops import CropRequest, is_valid_box
 
     def _resolve(ref):
         box = boxes_by_ref.get(ref)
@@ -71,7 +71,7 @@ def _coerce_identity(identity):
         return identity
     if not isinstance(identity, dict):
         raise ValueError("identity 必须是 FrameIdentity 或 dict")
-    from .win11_l2_contract import FrameIdentity
+    from .l2_contract import FrameIdentity
     # t_capture_ms 允许缺失：事件 t_start 可能为 None（真实数据里常见），
     # 此时回退到 0.0，而不是让整次拆图失败（已实测）。
     missing = [key for key in ("camera_id", "run_id", "config_version",
@@ -91,7 +91,7 @@ def _coerce_identity(identity):
 
 def make_crops(frame_bgr, identity, requests, budget, *, max_records=None):
     """执行裁图；返回 (records, images, dropped, notes)。"""
-    from .win11_l2_crops import build_candidate_crops
+    from .l2_crops import build_candidate_crops
 
     identity = _coerce_identity(identity)
     height, width = frame_bgr.shape[:2]
@@ -170,30 +170,13 @@ def record_crop_evidence(store, camera_id, event_id, records, images,
                         "reason": "gate_error:" + type(exc).__name__}
         crop_id = getattr(record, "crop_id", None)
         try:
-            # 第 76 轮：把**送进模型的那张图的像素散列**随证据一起落库。
-            # 为什么必须：请求清单里的 sha256 是像素散列，evidence 表里的
-            # sha256 是**落盘 JPEG 文件字节**散列，JPEG 有损——两者事后无法
-            # 互相推导（实测重新编码也不等）。没有这个字段，「请求哈希与证据
-            # 哈希不一致」就永远只能解释、不能核对。
-            try:
-                import hashlib as _hl
-                import numpy as _np
-                _pixel_sha = _hl.sha256(
-                    _np.asarray(image).tobytes()).hexdigest()
-                _pixel_shape = [int(v) for v in _np.asarray(image).shape]
-            except Exception:  # noqa: BLE001
-                _pixel_sha = None
-                _pixel_shape = None
             evidence_id, error = save_crop_image(
                 store.path, camera_id, event_id, image,
                 crop_id=crop_id,
                 payload={"participants": getattr(record, "participants", ()),
                          "reason_candidates": getattr(
                              record, "reason_candidates", ()),
-                         "upscale_decision": decision,
-                         "pixel_sha256": _pixel_sha,
-                         "pixel_sha256_basis": "pre_encode_array_bgr8",
-                         "pixel_shape": _pixel_shape},
+                         "upscale_decision": decision},
                 observed_at=observed_at, store=store)
         except Exception as exc:  # noqa: BLE001
             evidence_id, error = None, type(exc).__name__

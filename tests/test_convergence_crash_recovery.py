@@ -9,7 +9,7 @@ import numpy as np
 from scam.event_projector import EventProjector
 from scam.event_store import EventStore
 from scam.observation import Observation
-from scam.win11_convergence import ConvergenceRuntime
+from scam.nvr_runtime import ConvergenceRuntime
 
 
 class FrameAdapter:

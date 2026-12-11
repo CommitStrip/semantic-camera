@@ -23,7 +23,7 @@ from scam.layer_contribution import collect, render_text  # noqa: E402
 
 
 def _default_db():
-    base = os.environ.get("LOCALAPPDATA") or os.environ.get("XDG_DATA_HOME")
+    base = os.environ.get("XDG_DATA_HOME")
     if not base:
         return None
     return os.path.join(base, "semantic-camera", "storage", "events-v3.db")

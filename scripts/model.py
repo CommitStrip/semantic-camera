@@ -29,9 +29,9 @@ from scam import model_doctor, model_fetch, model_registry  # noqa: E402
 def _config_path(explicit=None):
     if explicit:
         return explicit
-    from scam.editions import WIN11_WORKSTATION
+    from scam.editions import LINUX_NVR
 
-    return WIN11_WORKSTATION.default_config()
+    return LINUX_NVR.default_config()
 
 
 def _load_venue(path):
@@ -80,7 +80,7 @@ def cmd_pull(args):
 
 def _write_l3(config_path, patch):
     """把 patch 合进配置并原子保存；返回 (ok, 消息)。"""
-    from scam.win11_setup import (SetupRejected, apply_l3_update,
+    from scam.setup_wizard import (SetupRejected, apply_l3_update,
                                   write_config_atomic)
 
     if not os.path.isfile(str(config_path)):
@@ -188,7 +188,7 @@ def cmd_setup(args):
         if code != 0:
             return code
     print("")
-    print("完成。重启值守后生效：python -m scam.win11 --config %s"
+    print("完成。重启值守后生效：python -m scam.linux_nvr --config %s"
           % (_config_path(args.config),))
     return 0
 

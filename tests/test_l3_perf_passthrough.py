@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 
-import scam.win11_convergence as conv
+import scam.nvr_runtime as conv
 
 
 def test_perf_kwargs_only_pass_explicit_keys():
@@ -30,7 +30,7 @@ def test_build_runtime_forwards_perf_kwargs(tmp_path, monkeypatch):
         def warmup(self):
             return {"ok": True}
 
-    import scam.win11_l3_backend as backend_module
+    import scam.l3_backend as backend_module
     monkeypatch.setattr(backend_module, "LocalTransformersL3Backend",
                         FakeBackend)
     monkeypatch.setattr(conv, "ConvergenceRuntime",
@@ -64,7 +64,7 @@ def test_build_runtime_without_perf_keys_uses_defaults(tmp_path, monkeypatch):
         def __init__(self, **kwargs):
             captured.update(kwargs)
 
-    import scam.win11_l3_backend as backend_module
+    import scam.l3_backend as backend_module
     monkeypatch.setattr(backend_module, "LocalTransformersL3Backend",
                         FakeBackend)
     monkeypatch.setattr(conv, "ConvergenceRuntime",

@@ -94,7 +94,7 @@ def test_hung_thread_reported_alive():
 
 def test_runtime_registers_real_api():
     """真实 runtime 具备登记接口与超时属性（接口契约）。"""
-    from scam.win11_convergence import ConvergenceRuntime
+    from scam.nvr_runtime import ConvergenceRuntime
 
     assert hasattr(ConvergenceRuntime, "register_aux_thread")
     source = getattr(ConvergenceRuntime, "register_aux_thread")
@@ -105,8 +105,8 @@ def test_file_analyze_thread_is_registered_in_source():
     """文件分析线程创建处必须调用 register_aux_thread。"""
     import inspect
 
-    from scam import win11_convergence
-    src = inspect.getsource(win11_convergence.main)
+    from scam import nvr_runtime
+    src = inspect.getsource(nvr_runtime.main)
     assert "convergence-file-analyze" in src
     assert "register_aux_thread" in src, "文件分析线程未登记到 runtime"
     assert "analyze_thread.start()" in src
@@ -116,7 +116,7 @@ def test_stop_waits_for_aux_threads_in_source():
     """stop() 必须对辅助线程做有界等待，并把存活者并入 alive。"""
     import inspect
 
-    from scam.win11_convergence import ConvergenceRuntime
+    from scam.nvr_runtime import ConvergenceRuntime
     src = inspect.getsource(ConvergenceRuntime.stop)
     assert "_aux_threads" in src
     assert "aux_stop_timeout_s" in src

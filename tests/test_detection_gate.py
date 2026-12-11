@@ -14,7 +14,7 @@ from scam.observation import Observation
 
 
 def _runtime(tmp_path):
-    from scam.win11_convergence import ConvergenceRuntime
+    from scam.nvr_runtime import ConvergenceRuntime
     return ConvergenceRuntime(
         [{"id": "cam1", "source": "synthetic"}],
         event_db=str(tmp_path / "e.db"),

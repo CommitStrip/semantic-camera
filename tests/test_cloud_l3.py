@@ -219,9 +219,8 @@ def test_build_runtime_wires_cloud_provider(tmp_path, monkeypatch):
     此前只装配本地分支，云端配置被静默忽略——
     用户配好服务商、界面显示已启用，实际一条描述都不会产生。
     """
-    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
     import scam.cloud_l3 as cloud_l3
-    from scam.win11_convergence import build_runtime
+    from scam.nvr_runtime import build_runtime
 
     monkeypatch.setattr(
         cloud_l3, "build_cloud_backend",
@@ -248,8 +247,7 @@ def test_build_runtime_wires_cloud_provider(tmp_path, monkeypatch):
 
 def test_build_runtime_without_consent_stays_local(tmp_path, monkeypatch):
     """未同意外发图片时不得装配云端后端。"""
-    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
-    from scam.win11_convergence import build_runtime
+    from scam.nvr_runtime import build_runtime
     venue = {
         "version": "0.3",
         "cameras": [{"id": "cam", "enabled": True, "source": "missing.mp4",
@@ -302,7 +300,6 @@ def test_backend_preserves_structured_cloud_error():
 
 def test_worker_records_provider_error_detail(tmp_path, monkeypatch):
     """worker 必须把后端给的 error 写进失败记录。"""
-    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
     from scam.understanding_worker import UnderstandingWorker
 
     class _Failing:

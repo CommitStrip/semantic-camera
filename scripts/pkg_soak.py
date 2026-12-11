@@ -179,7 +179,7 @@ def _tail(path, lines=8):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="发行包独立运行与长稳验收")
-    parser.add_argument("--package", default="dist/win11/语义摄像头")
+    parser.add_argument("--package", default="dist")
     parser.add_argument("--video", required=True)
     parser.add_argument("--seconds", type=float, default=60.0)
     parser.add_argument("--json-out", default=None)

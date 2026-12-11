@@ -43,7 +43,7 @@ def snapshot_threads():
 def run(sources, *, seconds=30.0, conf=0.20, with_l3=False,
         model_path=None):
     _ensure_path()
-    from scam.win11_convergence import build_runtime
+    from scam.nvr_runtime import build_runtime
 
     work = Path(tempfile.mkdtemp(prefix="scam-threads-"))
     cameras = [{

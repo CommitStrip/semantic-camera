@@ -50,7 +50,7 @@ def _video_frames(path):
 def run_ours(video, *, seconds=None, model_path=None, conf=0.20):
     """跑我们的收敛链；返回吞吐与产出。"""
     _ensure_path()
-    from scam.win11_convergence import build_runtime
+    from scam.nvr_runtime import build_runtime
 
     work = Path(tempfile.mkdtemp(prefix="scam-vsus-"))
     db = work / "events.db"

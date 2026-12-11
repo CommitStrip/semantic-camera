@@ -312,7 +312,7 @@ class FrameFact:
     __slots__ = ("frame", "frame_id", "observed_at", "boxes_px", "labels",
                  "confidences", "facts", "motion", "reason", "seq",
                  "camera_id", "run_id", "event_id", "observation_ids",
-                 "box_source", "box_source_pre",
+                 "box_source",
                  "alt_reason", "match_status", "timestamp_kind",
                  "match_delta_ms", "match_rule", "match_n_seen", "quality",
                  "capture_batch", "frame_seq", "frame_seq_source",
@@ -343,8 +343,6 @@ class FrameFact:
         # 该帧参与的观察 ID（同一帧多个目标 -> 多个 ID）
         self.observation_ids = tuple(observation_ids or ())
         self.box_source = None
-        # 第 79 轮：被 handoff 覆盖前的框来源（用于区分 boxed_tail_pixels 路径）
-        self.box_source_pre = None
         # 次要原因（例如"既是转折又是结束帧"）
         self.alt_reason = None
         # 第 53 轮：匹配状态要能一路带到请求清单与落库记录。
@@ -754,10 +752,6 @@ def frames_to_facts(frames, *, camera_id=None, run_id=None, event_id=None,
             _last.close_source = source.get("close_source")
             _last.boxed_frame_objects = source.get("boxed_frame_objects")
             _last.boxed_source = source.get("boxed_source")
-            # 第 78 轮：框的来源（observation / source_frame / boxed_tail_pixels）
-            # 必须随记录走，否则读库只能看到「有 6 个框」却不知道框从哪来。
-            _last.box_source = source.get("box_source")
-            _last.box_source_pre = source.get("box_source_pre")
             # 第 73 轮（条线 D）：前向沿用的判据来源也随记录走。
             # p72 只把它放进内存里的 match 字典，payload 里查不到
             # carry_basis —— 等于"加了字段但没落库"，本轮补上搬运。
@@ -1107,23 +1101,7 @@ def build_request_manifest(panorama_records, crop_entries=(), *,
     upstream_records 是**上游选材清单**，单独保留，便于区分"选了什么"
     与"最终发了什么"。
     """
-    def _image_shape(frame):
-        """取图片 (height, width)；取不到返回 (None, None)。
-
-        第 76 轮：落库图片的**尺寸**也要记——请求侧散列是解码像素散列，
-        但它可能是**缩过**的副本（_fit_crop 按预算缩长边）。只记 sha 而不记
-        尺寸，读库的人无法判断「两个 sha 对不上」到底是数据错还是缩图。
-        """
-        try:
-            shape = getattr(frame, "shape", None)
-            if shape is None or len(shape) < 2:
-                return None, None
-            return int(shape[0]), int(shape[1])
-        except (TypeError, ValueError):
-            return None, None
-
-    def _record_entry(record, index, kind, *, parent=None, region=None,
-                     crop_evidence=None):
+    def _record_entry(record, index, kind, *, parent=None, region=None):
         frame = getattr(record, "frame", None)
         facts = tuple(getattr(record, "facts", ()) or ())
         boxes = tuple(getattr(record, "boxes_px", ()) or ())
@@ -1143,8 +1121,6 @@ def build_request_manifest(panorama_records, crop_entries=(), *,
             "kind": kind,
             "branch": "crop" if kind == "crop" else "panorama",
             "sha256": image_digest(frame),
-            "width": _image_shape(frame)[1],
-            "height": _image_shape(frame)[0],
             "frame_id": getattr(record, "frame_id", None),
             "t_capture_ms": (int(round(float(record.observed_at) * 1000.0))
                              if getattr(record, "observed_at", None) is not None
@@ -1164,13 +1140,6 @@ def build_request_manifest(panorama_records, crop_entries=(), *,
             "region": None,
         }
         if kind == "crop":
-            # 第 76 轮：请求侧散列与证据表散列**基准不同**，必须逐个标明，
-            # 否则读库的人会以为「两个 sha 对不上」= 数据错。
-            #   request 侧 sha256  = 解码后像素字节（BGR8）
-            #   evidence 表 sha256 = 落盘 JPEG 文件字节
-            # 两者本就不同源；它们之间的正确关系是：
-            #   sha256(解码(evidence 文件)) == request 侧 sha256
-            # 本轮把这条关系写成字段，并给出 evidence 侧的 id 与散列。
             parent_record = parent if parent is not None else record
             entry["parent_frame_id"] = getattr(parent_record, "frame_id", None)
             entry["parent_t_capture_ms"] = (
@@ -1178,19 +1147,6 @@ def build_request_manifest(panorama_records, crop_entries=(), *,
                 if getattr(parent_record, "observed_at", None) is not None
                 else None)
             entry["region"] = list(region) if region else None
-            entry["region_coord_system"] = "xyxy_pixels_of_parent_frame"
-            # 散列基准（第 76 轮）：两个 sha 不是同一把尺子，逐个说明。
-            entry["sha256_basis"] = "decoded_pixels_bgr8"
-            entry["evidence_id"] = crop_evidence.get("evidence_id")
-            entry["evidence_sha256"] = crop_evidence.get("evidence_sha256")
-            entry["evidence_sha256_basis"] = "stored_jpeg_file_bytes"
-            # 第 76 轮：证据侧**编码前**像素散列。有了它，请求侧 sha256
-            # 才是可核对而不是只能解释的（JPEG 有损，两者本就不会相等）。
-            entry["evidence_pixel_sha256"] = crop_evidence.get(
-                "evidence_pixel_sha256")
-            entry["evidence_pixel_sha256_basis"] = "pre_encode_array_bgr8"
-            entry["evidence_pixel_shape"] = crop_evidence.get(
-                "evidence_pixel_shape")
         return entry
 
     final = []
@@ -1200,23 +1156,12 @@ def build_request_manifest(panorama_records, crop_entries=(), *,
     for position, crop in enumerate(crop_entries or ()):
         parent = crop.get("parent")
         region = crop.get("region")
-        # 第 76 轮：把证据侧身份与散列一并带进请求清单，便于与 evidence 表
-        # 逐个核对（两个 sha 的基准不同，见 _record_entry 里的说明）。
-        crop_evidence = {"evidence_id": crop.get("evidence_id"),
-                         "evidence_sha256": crop.get("evidence_sha256"),
-                         "evidence_pixel_sha256": crop.get(
-                             "evidence_pixel_sha256"),
-                         "evidence_pixel_shape": crop.get(
-                             "evidence_pixel_shape")}
         # 裁图的身份取父帧（它自己不是源帧，是从父帧裁出来的）
         frame = crop.get("image")
         if parent is not None:
             entry = _record_entry(parent, offset + position, "crop",
-                                  parent=parent, region=region,
-                                  crop_evidence=crop_evidence)
+                                  parent=parent, region=region)
             entry["sha256"] = image_digest(frame)
-            entry["width"], entry["height"] = (
-                _image_shape(frame)[1], _image_shape(frame)[0])
         else:
             entry = {
                 "index": offset + position, "kind": "crop", "branch": "crop",

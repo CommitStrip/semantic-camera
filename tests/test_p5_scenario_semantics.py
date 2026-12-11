@@ -16,7 +16,7 @@ from scam.review_matrix_check import is_underdescribed
 
 
 def _scene_dirs():
-    base = Path(r"C:\Users\Mr.X\AppData\Local\Temp\scam-scenarios-pficyi_y")
+    base = Path("/tmp/scam-scenarios-pficyi_y")
     return sorted(p for p in base.iterdir() if p.is_dir()) if base.is_dir() else []
 
 

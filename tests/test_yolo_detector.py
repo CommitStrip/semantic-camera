@@ -51,7 +51,7 @@ def test_detector_returns_normalized_boxes():
 
 def test_engine_selection_requires_explicit_yolo(tmp_path):
     """默认必须是 NanoDet；只有显式 engine=yolo 才走 YOLO 后端。"""
-    from scam.win11_convergence import build_runtime
+    from scam.nvr_runtime import build_runtime
 
     venue = {
         "version": "0.3",

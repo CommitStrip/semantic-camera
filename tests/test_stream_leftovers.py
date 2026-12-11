@@ -33,7 +33,7 @@ def test_stats_masks_url_credentials_not_local_paths():
     src = CameraSource("c1", "rtsp://h/x", source_kind="rtsp")
 
     class Fake:
-        stats = {"source": "rtsp:C:\\temp\\clip.mp4"}
+        stats = {"source": "file:///tmp/clips/clip.mp4"}
 
     src._src = Fake()
     assert "clip.mp4" in src.stats["source"]

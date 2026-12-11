@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import sys
 
 import pytest
 
@@ -67,6 +66,5 @@ def test_verify_bundled_rejects_non_python_entry(tmp_path):
         runtime.verify_bundled(root)
 
 
-def test_bundled_root_none_without_meipass(monkeypatch):
-    monkeypatch.delattr(sys, "_MEIPASS", raising=False)
+def test_bundled_root_none_outside_bundle():
     assert runtime.bundled_root() is None

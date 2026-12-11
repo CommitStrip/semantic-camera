@@ -1,4 +1,4 @@
-"""measure_report.py —— Win11 用户闭环时延与事实测量报告（离线只读工具）。
+"""measure_report.py —— 用户闭环时延与事实测量报告（离线只读工具）。
 
 读单个 events.db，产出 JSON 报告：各时间点样本、分布、缺失数、采样窗口。
 时钟与统计口径见报告内 clock_sources / sampling_windows 字段；本工具只读落库
@@ -306,7 +306,7 @@ def build_report(db_path, health=None):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="Win11 用户闭环测量报告（只读）")
+    ap = argparse.ArgumentParser(description="用户闭环测量报告（只读）")
     ap.add_argument("--db", required=True)
     ap.add_argument("--health", default=None,
                     help="可选：运行时 /api/health 快照 JSON，并入报告")

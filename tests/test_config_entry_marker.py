@@ -17,7 +17,7 @@ import pytest
 
 def _legacy_venue():
     """旧版本写出来的配置：没有 policy_defaults 标记。"""
-    return {"version": "0.3", "venue": "win11-workstation",
+    return {"version": "0.3", "venue": "workstation",
             "l3": {"enabled": False},
             "cameras": [{"id": "c1", "name": "front", "enabled": True,
                          "source": "rtsp://h/x", "source_kind": "rtsp",
@@ -40,7 +40,7 @@ def _state(tmp_path, venue):
 def test_updating_legacy_config_keeps_it_legacy(tmp_path):
     """改相机名字后，配置仍是旧配置（无标记），运行时仍走 guard。"""
     from scam import ui_api
-    from scam.win11_convergence import _build_policy_config
+    from scam.nvr_runtime import _build_policy_config
     state, path = _state(tmp_path, _legacy_venue())
     code = ui_api.update_camera(state, {"id": "c1", "name": "renamed"})
     assert code[1] == 200, code
@@ -65,7 +65,7 @@ def test_adding_camera_to_legacy_config_keeps_it_legacy(tmp_path):
 
 def test_setup_first_config_writes_marker(tmp_path):
     """首次向导写出的配置必须带 policy_defaults: generic。"""
-    from scam.win11_setup import build_initial_venue
+    from scam.setup_wizard import build_initial_venue
     venue = build_initial_venue({
         "name": "front", "source": "rtsp://h/x",
         "source_kind": "rtsp", "monitor_only": True})
@@ -73,8 +73,8 @@ def test_setup_first_config_writes_marker(tmp_path):
 
 
 def test_new_config_parses_to_generic(tmp_path):
-    from scam.win11_convergence import _build_policy_config
-    from scam.win11_setup import build_initial_venue
+    from scam.nvr_runtime import _build_policy_config
+    from scam.setup_wizard import build_initial_venue
     venue = build_initial_venue({
         "name": "front", "source": "rtsp://h/x",
         "source_kind": "rtsp", "monitor_only": True})
@@ -88,7 +88,7 @@ def test_new_config_parses_to_generic(tmp_path):
 
 def test_explicit_role_survives_ui_save(tmp_path):
     from scam import ui_api
-    from scam.win11_convergence import _build_policy_config
+    from scam.nvr_runtime import _build_policy_config
     venue = _legacy_venue()
     venue["policy_defaults"] = "generic"
     venue["l3"] = {"enabled": False, "policy": {"role": "nanny"}}
@@ -113,7 +113,7 @@ def test_save_never_injects_marker(tmp_path):
 def test_existing_marker_is_preserved(tmp_path):
     """已有 generic 标记的配置保存后仍是 generic。"""
     from scam import ui_api
-    from scam.win11_convergence import _build_policy_config
+    from scam.nvr_runtime import _build_policy_config
     venue = _legacy_venue()
     venue["policy_defaults"] = "generic"
     state, path = _state(tmp_path, venue)

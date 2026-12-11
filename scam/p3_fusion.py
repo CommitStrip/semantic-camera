@@ -26,7 +26,7 @@ def build_l3_branch(*, event, text, kind, config_version, model_ref=None,
         return None
     if not isinstance(text, str) or not text.strip():
         return None
-    from .win11_l3_contract import (L3BranchKind, L3BranchResult,
+    from .l3_contract import (L3BranchKind, L3BranchResult,
                                     L3WindowIdentity)
     window = L3WindowIdentity(camera_id, run_id, config_version, event_id)
     branch = (kind if isinstance(kind, (str, L3BranchKind))
@@ -70,7 +70,7 @@ def build_fusion_input(*, event, observations, config_version,
         if kind:
             clock_kinds.add(kind)
 
-    from scam.win11_l4_contract import FusionInput
+    from scam.l4_contract import FusionInput
     return FusionInput(
         camera_id=camera_id,
         run_id=run_id,

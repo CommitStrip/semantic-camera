@@ -338,13 +338,13 @@ class _LabelRef:
 ])
 def test_l4_object_label_mapping(cls, label):
     """L4 把检测类别翻译成中文，非人物类别同样有映射。"""
-    from scam.win11_l4 import _object_label
+    from scam.l4_stage import _object_label
     assert _object_label(_LabelRef(cls)) == label
 
 
 def test_l4_unknown_class_falls_back_to_neutral():
     """未知类别用中性说法，不编造具体类别。"""
-    from scam.win11_l4 import _object_label
+    from scam.l4_stage import _object_label
     assert _object_label(_LabelRef("some_unknown_thing")) == "目标"
 
 

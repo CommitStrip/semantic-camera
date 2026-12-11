@@ -13,6 +13,8 @@
   SHA-256 校验。不引入 huggingface_hub —— 少一个重依赖，少一类代理/
   证书问题，而且校验强度反而更高（比对的是内容哈希，不是仓库元数据）。
 - **目录型 VLM**：交给 huggingface_hub 拉整套快照（它处理 LFS 与多文件）。
+  Linux 上缓存目录默认收进模型根（models/hf-cache），不落 ~/.cache；
+  显式设置的 HF 缓存环境变量优先。
 """
 
 from __future__ import annotations
@@ -28,6 +30,25 @@ from . import model_registry
 #: 单文件下载允许的托管域名族。CDN 主机名带地域前缀且会变，
 #: 逐个枚举必然漏；真正的围栏是下载后比对的冻结 SHA-256。
 _ALLOWED_HOSTS = ("huggingface.co", "hf.co")
+
+#: 这些变量一旦显式设置，Hugging Face 缓存落点由调用方决定：
+#: 不再注入 models_root() 下的默认缓存目录，避免改写用户指定的落点。
+_HF_CACHE_ENV = ("HF_HUB_CACHE", "HUGGINGFACE_HUB_CACHE", "HF_HOME",
+                 "XDG_CACHE_HOME")
+
+
+def hf_cache_dir():
+    """默认把 HF 缓存收进 models_root()/hf-cache，不落家目录。
+
+    目录型 VLM 走 snapshot_download，不显式指定 cache_dir 时上游把缓存
+    默认解析到 ~/.cache/huggingface，与"落点由 WorkingDirectory 决定"的
+    部署合同冲突。这里在调用方未显式设置缓存环境变量时改用
+    models_root()/hf-cache；任一覆盖变量已设置时返回 None，
+    保持上游默认，不悄悄改掉用户显式指定的缓存位置。
+    """
+    if any(os.environ.get(var) for var in _HF_CACHE_ENV):
+        return None
+    return model_registry.models_root() / "hf-cache"
 
 
 class FetchError(RuntimeError):
@@ -166,11 +187,13 @@ def pull(name, *, revision=None, token=None, dry_run=False, force=False):
 
     target.mkdir(parents=True, exist_ok=True)
     started = time.time()
+    cache_dir = hf_cache_dir()
     try:
         path = snapshot_download(
             repo_id=repo,
             revision=revision,
             local_dir=str(target),
+            cache_dir=str(cache_dir) if cache_dir else None,
             token=token or os.environ.get("HF_TOKEN") or None,
             # 只排除明确的非部署内容。注意**不能**排除 *.py：
             # InternVL 这类模型靠 trust_remote_code 加载，缺 .py 会直接加载失败。

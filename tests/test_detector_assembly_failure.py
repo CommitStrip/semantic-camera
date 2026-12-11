@@ -80,10 +80,10 @@ def _start_runtime(tmp_path, cameras):
     start() 会真正遍历 cameras 调 _detection_factory 并写 _detector_states——
     这正是生产路径，不是绕过。
     """
-    from scam.win11_convergence import build_runtime
+    from scam.nvr_runtime import build_runtime
     db = str(tmp_path / "events.db")
     venue = {"version": "0.3", "policy_defaults": "generic",
-             "venue": "win11-workstation", "cameras": cameras}
+             "venue": "workstation", "cameras": cameras}
     runtime = build_runtime(venue, cameras, event_db=db,
                             baseline_db=str(tmp_path / "base.db"))
     runtime.start()
@@ -92,11 +92,11 @@ def _start_runtime(tmp_path, cameras):
 
 def test_assembly_failure_is_visible_in_snapshot(tmp_path):
     """缺失模型必须在快照里显示为检测不可用，而不是只显示在线。"""
-    from scam.win11_convergence import build_runtime
+    from scam.nvr_runtime import build_runtime
     cameras = [_cam("bad", MISSING, ["person"])]
     db = str(tmp_path / "events.db")
     venue = {"version": "0.3", "policy_defaults": "generic",
-             "venue": "win11-workstation", "cameras": cameras}
+             "venue": "workstation", "cameras": cameras}
     runtime = build_runtime(venue, cameras, event_db=db,
                             baseline_db=str(tmp_path / "base.db"))
     runtime.start()
@@ -114,14 +114,14 @@ def test_assembly_failure_is_visible_in_snapshot(tmp_path):
 
 def test_one_camera_failure_does_not_break_others(tmp_path):
     """单相机装配失败不拖垮其他相机。"""
-    from scam.win11_convergence import build_runtime
+    from scam.nvr_runtime import build_runtime
     cameras = [_cam("good", PERSON, ["person"]),
                _cam("bad", MISSING, ["person"]),
                _cam("mismatch", PERSON, ["person", "car"]),
                _cam("preview", None, None, engine="none")]
     db = str(tmp_path / "events.db")
     venue = {"version": "0.3", "policy_defaults": "generic",
-             "venue": "win11-workstation", "cameras": cameras}
+             "venue": "workstation", "cameras": cameras}
     runtime = build_runtime(venue, cameras, event_db=db,
                             baseline_db=str(tmp_path / "base.db"))
     runtime.start()
@@ -175,7 +175,7 @@ def test_class_mismatch_is_invalid_not_unverified():
 
 def test_save_still_accepts_missing_model(tmp_path):
     """允许"先填路径、后放模型"：保存不因文件缺失而失败。"""
-    from scam.win11_setup import build_initial_venue
+    from scam.setup_wizard import build_initial_venue
     venue = build_initial_venue({
         "name": "相机", "source_kind": "file", "source": "C:/m.mp4",
         "detector_model": MISSING, "monitor_only": False,
@@ -186,7 +186,7 @@ def test_save_still_accepts_missing_model(tmp_path):
 
 def test_readiness_payload_reports_each_camera(tmp_path):
     """保存响应里的 detector 字段逐相机给出状态与说明。"""
-    from scam.win11_setup import SetupHandler
+    from scam.setup_wizard import SetupHandler
     venue = {"cameras": [
         {"id": "good", "detector": {"engine": "onnx", "model": PERSON,
                                     "classes": ["person"]}},
@@ -231,7 +231,7 @@ def test_scope_text_has_no_internal_terms():
 
 def test_ui_readiness_uses_scope_only_when_ready():
     """未验证态只显示 message，不再叠加"已拒绝保存"这类与保存矛盾的话。"""
-    from scam.win11_setup import SetupHandler
+    from scam.setup_wizard import SetupHandler
     venue = {"cameras": [
         {"id": "bad", "detector": {"engine": "onnx", "model": MISSING,
                                    "classes": ["person"]}}]}

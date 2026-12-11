@@ -1,4 +1,4 @@
-"""Disk watermarks and a background storage snapshot for the Win11 runtime."""
+"""Disk watermarks and a background storage snapshot for the NVR runtime."""
 import os
 import shutil
 import threading

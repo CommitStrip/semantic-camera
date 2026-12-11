@@ -26,7 +26,7 @@ def _frame(value, width=96, height=54):
     return np.full((height, width, 3), value, dtype=np.uint8)
 
 
-def test_best_frame_is_full_size_indexed_and_windows_safe(tmp_path):
+def test_best_frame_is_full_size_indexed_and_unicode_path_safe(tmp_path):
     conn, store = _setup(tmp_path)
     relative = store.save_best_frame(
         conn, object_id="front:run:track:1", camera="前门:一号",
@@ -35,9 +35,9 @@ def test_best_frame_is_full_size_indexed_and_windows_safe(tmp_path):
 
     assert ":" not in relative and "前门" not in relative
     absolute = store.resolve(relative)
-    # Windows版默认数据根可能包含中文用户名。OpenCV的imread在部分Windows
-    # 构建中不能打开Unicode路径；产品读取链本来就是Python字节IO，因此测试也按
-    # 实际产品边界先读字节，再交给OpenCV解码。
+    # 部署数据根可能含中文用户名；OpenCV 部分构建的窄字符路径接口打不开
+    # Unicode 路径。产品读取链本来就是 Python 字节 IO，因此测试也按实际产品
+    # 边界先读字节，再交给 OpenCV 解码。
     encoded = np.frombuffer(open(absolute, "rb").read(), dtype=np.uint8)
     image = cv2.imdecode(encoded, cv2.IMREAD_COLOR)
     assert image is not None

@@ -34,13 +34,6 @@ const PAGES = {
   advanced, onboarding, setup: setupPage,
 };
 
-//: 事件类推送：首页与事件页据此增量刷新。
-//: 建/关/推进/更新都是"某条事件变了"，三个页面都要收到；
-//: 漏掉 event_advanced 会让长事件在闭合前完全不刷新（推进被静默丢弃）。
-const EVENT_STREAM_TYPES = new Set([
-  'event_opened', 'event_closed', 'event_updated', 'event_advanced',
-]);
-
 //: 配置模式（首次配置 / 配置恢复）：同一套前端，不显示导航、不连 SSE、
 //: 也不依赖只有主服务才有的接口。
 const SETUP_MODE = document.documentElement.dataset.mode === 'setup';
@@ -411,7 +404,7 @@ function onStream(payload) {
   if (lastRoute && lastRoute.name === 'settings') return;
   if (lastRoute && lastRoute.name === 'advanced') return;
   refreshSummary({ quiet: true });
-  if (EVENT_STREAM_TYPES.has(type)) {
+  if (type === 'event_opened' || type === 'event_closed') {
     if (lastRoute && lastRoute.name === 'home') {
       const page = PAGES.home;
       if (page && typeof page.onStream === 'function') page.onStream(payload);

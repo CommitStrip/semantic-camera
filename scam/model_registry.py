@@ -6,7 +6,8 @@
 
 约定：
 
-- 安装根目录可由环境变量 SEMANTIC_CAMERA_MODELS 覆盖，默认在用户数据目录下。
+- 安装根目录可由环境变量 SEMANTIC_CAMERA_MODELS 覆盖。未覆盖时落工作目录
+  下的相对 models/，与 deploy/install.sh 的部署布局一致。
 - 每个模型装在 <根>/<名字>/，目录内 .installed.json 记录来源与文件清单。
 - 清单里写不清楚的东西（未经实测的精度、速度）一律不写，只写实测过的。
 """
@@ -25,14 +26,15 @@ KINDS = ("vlm", "relation", "detector", "embedding")
 
 
 def models_root():
-    """安装根目录。环境变量优先，便于把模型放到大盘上。"""
+    """安装根目录。SEMANTIC_CAMERA_MODELS 优先，便于把模型放到大盘上。
+
+    与部署合同一致：未设置环境变量时用工作目录下相对 models/，
+    绝对落点由 systemd WorkingDirectory 决定，不写用户家目录。
+    """
     override = os.environ.get("SEMANTIC_CAMERA_MODELS")
     if override:
         return Path(override).expanduser()
-    base = os.environ.get("LOCALAPPDATA") or os.environ.get("XDG_DATA_HOME")
-    if base:
-        return Path(base) / "semantic-camera" / "models"
-    return Path.home() / ".local" / "share" / "semantic-camera" / "models"
+    return Path("models")
 
 
 #: 已知模型清单。只收录实测过或正在使用的；未实测的精度不写。

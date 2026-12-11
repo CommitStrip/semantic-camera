@@ -33,7 +33,7 @@ class _StubProvider:
 
 def test_shared_provider_reused_across_runtimes(tmp_path):
     """两个 runtime 共用同一 provider 时，预热只发生一次。"""
-    from scam.win11_convergence import build_runtime
+    from scam.nvr_runtime import build_runtime
 
     provider = _StubProvider()
     venue = {
@@ -59,7 +59,7 @@ def test_shared_provider_reused_across_runtimes(tmp_path):
 
 def test_without_shared_provider_builds_new(tmp_path):
     """未注入时照旧自建，行为不变。"""
-    from scam.win11_convergence import build_runtime
+    from scam.nvr_runtime import build_runtime
 
     venue = {
         "version": "0.3",
@@ -80,7 +80,7 @@ def test_without_shared_provider_builds_new(tmp_path):
 
 def test_release_provider_clears_model_holders():
     """close() 必须清空 provider 上的模型持有者，否则权重不归还。"""
-    from scam.win11_l3_backend import LocalTransformersL3Backend
+    from scam.l3_backend import LocalTransformersL3Backend
 
     class _Holder:
         def __init__(self):

@@ -308,3 +308,7 @@ def test_reuse_path_rejects_when_signature_mismatch():
     assert can_reuse(entry,
                      signature=fact_signature(None, ["car"])) is False
 
+
+# --------------------- 身份核实：本轮不得被改（回归保护）
+
+

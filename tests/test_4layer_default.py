@@ -21,27 +21,27 @@ def _venue(**extra):
 
 def test_new_config_assembles_enhancement_by_default():
     """新配置（有 policy_defaults 标记）不写 enhancement 也要装配。"""
-    from scam.win11_convergence import _build_enhancement
+    from scam.nvr_runtime import _build_enhancement
     built = _build_enhancement(_venue())
     assert built is not None, "新配置应默认装配增强链"
 
 
 def test_new_config_default_is_production_not_evaluation():
     """默认装配必须是生产模式，不是 evaluation 冒充。"""
-    from scam.win11_convergence import _build_enhancement
+    from scam.nvr_runtime import _build_enhancement
     built = _build_enhancement(_venue())
     assert getattr(built, "evaluation_only", None) is not True
 
 
 def test_explicit_disable_still_works():
-    from scam.win11_convergence import _build_enhancement
+    from scam.nvr_runtime import _build_enhancement
     built = _build_enhancement(_venue(enhancement={"enabled": False}))
     assert built is None, "显式关闭必须保持有效"
 
 
 def test_legacy_config_without_marker_is_not_enabled():
     """旧配置（无标记）不静默新增云端调用/上传。"""
-    from scam.win11_convergence import _build_enhancement
+    from scam.nvr_runtime import _build_enhancement
     legacy = _venue()
     legacy.pop("policy_defaults")
     built = _build_enhancement(legacy)
@@ -50,20 +50,20 @@ def test_legacy_config_without_marker_is_not_enabled():
 
 def test_missing_model_keeps_layers_with_status():
     """缺模型：装配成功但各层报 skipped_unavailable，不退回只有 L1。"""
-    from scam.win11_convergence import _build_enhancement
+    from scam.nvr_runtime import _build_enhancement
     built = _build_enhancement(_venue(l3={"enabled": True}))
     assert built is not None, "缺模型不应导致整条链不装配"
 
 
 def test_evidence_gate_does_not_block_assembly():
     """门禁应约束正式发布，不应阻断装配。"""
-    from scam.win11_convergence import _build_enhancement
+    from scam.nvr_runtime import _build_enhancement
     built = _build_enhancement(_venue())
     assert built is not None, "无证据时仍应装配（门禁管发布）"
 
 
 def test_no_evidence_marks_l4_publish_gated():
     """无证据时 L4 应标注为未通过发布门禁，而不是假装通过。"""
-    from scam.win11_convergence import _build_enhancement
+    from scam.nvr_runtime import _build_enhancement
     built = _build_enhancement(_venue())
     assert getattr(built, "publish_gated", None) is True

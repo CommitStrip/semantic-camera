@@ -64,7 +64,7 @@ def _walk_all(state, limit=10):
     collected = []
     cursor = None
     for _guard in range(100):
-        status, data = _get(state, "/api/notifications?limit="
+        status, data = _get(state, "/api/v2/notifications?limit="
                             + str(limit)
                             + (f"&cursor={cursor}" if cursor else ""))
         assert status == 200
@@ -88,7 +88,7 @@ def test_cursor_pagination_covers_more_than_one_page(state):
     # 倒序：后建的排前面
     order = [int(x.split(":")[-2].split(":")[-1])
              for x in collected] if False else None
-    status, data = _get(state, "/api/notifications?limit=10")
+    status, data = _get(state, "/api/v2/notifications?limit=10")
     times = [n["created_at"] for n in data["notifications"]]
     assert times == sorted(times, reverse=True)
 
@@ -100,7 +100,7 @@ def test_new_inserts_do_not_starve_old_backlog(state):
     conn.close()
 
     # 第一页
-    status, page1 = _get(state, "/api/notifications?limit=10")
+    status, page1 = _get(state, "/api/v2/notifications?limit=10")
     cursor = page1["next_cursor"]
     assert cursor, "12 条应有下一页"
     old_ids = {n["notification_id"] for n in page1["notifications"]}
@@ -112,7 +112,7 @@ def test_new_inserts_do_not_starve_old_backlog(state):
     conn.close()
 
     # 沿旧游标继续：仍能推进到旧积压（不会被新数据挤掉）
-    status, page2 = _get(state, "/api/notifications?limit=10&cursor="
+    status, page2 = _get(state, "/api/v2/notifications?limit=10&cursor="
                          + cursor)
     assert status == 200
     assert page2["notifications"], "旧积压必须可继续到达"
@@ -149,7 +149,7 @@ def test_invalid_cursor_rejected(state):
     conn.close()
     for bad in ("garbage", "!!!!", "eyJ0IjoxfQ"):   # 非法/畸形游标
         status, body = _get(state,
-                            "/api/notifications?limit=5&cursor=" + bad)
+                            "/api/v2/notifications?limit=5&cursor=" + bad)
         assert status == 400, bad
 
 
@@ -184,7 +184,7 @@ def test_ack_idempotent_first_time_wins(state):
     _seed_event(conn, 1, created_at=1000.0)
     conn.close()
     nid = "notif:front:run:event:1:initial_fact"
-    status, first = _post(state, "/api/notifications/ack",
+    status, first = _post(state, "/api/v2/notifications/ack",
                           {"notification_id": nid})
     assert first["first_acknowledgement"] is True
     conn = connect(state.db_path)
@@ -193,7 +193,7 @@ def test_ack_idempotent_first_time_wins(state):
         " WHERE notification_id=?", (nid,)).fetchone()
     t1 = row["acknowledged_at"]
     conn.close()
-    status, second = _post(state, "/api/notifications/ack",
+    status, second = _post(state, "/api/v2/notifications/ack",
                            {"notification_id": nid})
     assert second["first_acknowledgement"] is False
     conn = connect(state.db_path)
@@ -321,7 +321,7 @@ def test_health_reports_pending_backfill(state):
 # ---------- ④ 时延字段正名 ----------
 
 def _detail(state, event_id):
-    status, body = _get(state, "/api/event-facts/" + event_id)
+    status, body = _get(state, "/api/v2/events/" + event_id)
     assert status == 200
     return body["notifications"][0]
 
@@ -565,7 +565,7 @@ class _SyntheticPage:
 
     def poll(self, pages=3, limit=5):
         for _page in range(pages):
-            path = f"/api/notifications?limit={limit}"
+            path = f"/api/v2/notifications?limit={limit}"
             if self.cursor:
                 path += f"&cursor={self.cursor}"
             status, data = _get(self.state, path)
@@ -589,7 +589,7 @@ class _SyntheticPage:
             self.ack_attempts[nid] = self.ack_attempts.get(nid, 0) + 1
             if network_down:
                 continue   # 请求失败：保持待确认（不标已处理）
-            status, _body = _post(self.state, "/api/notifications/ack",
+            status, _body = _post(self.state, "/api/v2/notifications/ack",
                                   {"notification_id": nid})
             if status == 200:
                 self.ack_done[nid] = True
@@ -639,7 +639,7 @@ def test_page_ack_non2xx_then_recovery_confirms_once(state, monkeypatch):
     conn.close()
 
     for nid in first_ack:
-        _post(state, "/api/notifications/ack", {"notification_id": nid})
+        _post(state, "/api/v2/notifications/ack", {"notification_id": nid})
     conn = connect(state.db_path)
     rows = conn.execute(
         "SELECT notification_id,acknowledged_at FROM event_notifications"
@@ -711,7 +711,7 @@ def test_invalid_cursor_inputs_rejected_before_query(state, token, monkeypatch):
         raise AssertionError("非法游标不得进入数据库查询")
 
     monkeypatch.setattr(db, "list_initial_notifications", boom)
-    status, body = _get(state, "/api/notifications?limit=5&cursor="
+    status, body = _get(state, "/api/v2/notifications?limit=5&cursor="
                         + token)
     assert status == 400, token[:40]
     assert body.get("error") == "invalid cursor"
@@ -761,6 +761,6 @@ def test_weird_limit_values_do_not_error_500(state):
     conn.close()
     for limit in ("abc", "-5", "99999999", "1e999", "0"):
         status, _body = _get(
-            state, "/api/notifications?limit=" + limit)
+            state, "/api/v2/notifications?limit=" + limit)
         assert status == 200, f"limit={limit} 不得 500"
 

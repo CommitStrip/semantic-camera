@@ -71,7 +71,7 @@ def test_read_frame_offline_without_any_frame(tmp_path):
 
 def test_snapshot_provides_hint_for_frontend(tmp_path):
     """前端读 camera.hint；缺字段会显示“状态未知”。"""
-    from scam.win11_convergence import ConvergenceRuntime
+    from scam.nvr_runtime import ConvergenceRuntime
 
     runtime = ConvergenceRuntime(
         [{"id": "cam1", "source": "synthetic"}],

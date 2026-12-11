@@ -14,7 +14,7 @@ from scam.p3_fusion_runner import make_l4_fuser
 from scam.p3_pipeline import EnhancementPipeline, L4Result
 from scam.slow_path import L1Budget, L1Handoff
 from scam.understanding_worker import UnderstandingWorker
-from scam.win11_l2_contract import L2Budget
+from scam.l2_contract import L2Budget
 
 from test_p3_crop_worker import L2, _crop_rows, _seed
 from test_p4_enhance_wiring import _event, _Record, _sharp_crop

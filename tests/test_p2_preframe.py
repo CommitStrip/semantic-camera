@@ -8,7 +8,7 @@ import numpy as np
 
 from scam.frame_ring import FrameRing
 from scam.observation import Observation
-from scam.win11_convergence import ConvergenceRuntime
+from scam.nvr_runtime import ConvergenceRuntime
 
 
 class Adapter:

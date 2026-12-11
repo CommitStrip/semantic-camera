@@ -372,7 +372,7 @@ def test_snapshot_finalize_is_idempotent(tmp_path):
 
 def test_outside_grace_window_closes_immediately_and_leaves_empty_snapshot(
         tmp_path):
-    """场景2+8：宽限窗外立即关闭；零宽限时任何开放记录都立即闭合（快照必为空）。"""
+    """场景2+8：宽限窗外立即关闭；Linux 零宽限行为不变（快照必为空）。"""
     conn = db.connect(str(tmp_path / "f8-f.db"))
     db.init_schema(conn)
     _open_three_layers(conn, "stale", t_last=10.0)
@@ -383,8 +383,8 @@ def test_outside_grace_window_closes_immediately_and_leaves_empty_snapshot(
     assert db.snapshot_pending_recovery(
         conn, now=100.0, stale_after_s=30.0) == []
 
-    # 零宽限：任何开放记录都立即闭合，快照因此必为空
-    _open_three_layers(conn, "grace-zero", t_last=100.0, camera="cam-zero")
+    # 零宽限（Linux）：任何开放记录都立即闭合，快照因此必为空
+    _open_three_layers(conn, "linux", t_last=100.0, camera="cam-linux")
     assert db.recover_stale_records(conn, now=100.0, stale_after_s=0.0) == {
         "tracked_objects": 1, "review_segments": 1, "semantic_events": 1,
         "event_facts": 1}

@@ -18,7 +18,7 @@ LEGACY_CONFIG = {"l3": {}}
 
 
 def _policy(l3, venue):
-    from scam.win11_convergence import _build_policy_config
+    from scam.nvr_runtime import _build_policy_config
     return _build_policy_config(l3, venue, event_db=None)
 
 
@@ -165,19 +165,19 @@ def test_notify_ack_explicit_on_and_off(tmp_path):
 
 def test_new_config_cache_reuse_off_by_default():
     """新配置：缓存复用资格默认关闭。"""
-    from scam.win11_convergence import _cache_reuse_switch
+    from scam.nvr_runtime import _cache_reuse_switch
     assert _cache_reuse_switch({}, {"policy_defaults": "generic"}) is False
 
 
 def test_legacy_config_cache_reuse_on_by_default():
     """旧配置：缓存复用保持原行为（开启）。"""
-    from scam.win11_convergence import _cache_reuse_switch
+    from scam.nvr_runtime import _cache_reuse_switch
     assert _cache_reuse_switch({}, {}) is True
 
 
 def test_cache_reuse_explicit_switch():
     """显式开关在新旧配置下都生效。"""
-    from scam.win11_convergence import _cache_reuse_switch
+    from scam.nvr_runtime import _cache_reuse_switch
     on = {"confirmation": {"cache_reuse_enabled": True}}
     off = {"confirmation": {"cache_reuse_enabled": False}}
     assert _cache_reuse_switch(on, {"policy_defaults": "generic"}) is True
@@ -244,8 +244,8 @@ def test_cache_reuse_explicit_switch(tmp_path):
 
 
 def test_worker_module_switch_matches_server():
-    """两道判定（server 侧与 win11_convergence 侧）必须一致。"""
-    from scam.win11_convergence import _cache_reuse_switch
+    """两道判定（server 侧与 nvr_runtime 侧）必须一致。"""
+    from scam.nvr_runtime import _cache_reuse_switch
     assert _cache_reuse_switch({}, {"policy_defaults": "generic"}) is False
     assert _cache_reuse_switch({}, {}) is True
     on = {"confirmation": {"cache_reuse_enabled": True}}

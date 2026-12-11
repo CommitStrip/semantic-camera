@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from scam.p3_fusion_runner import make_l4_fuser, render_version
-from scam.win11_l4 import L4Stage
+from scam.l4_stage import L4Stage
 
 
 def _context(event=None, **extra):

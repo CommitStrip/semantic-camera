@@ -196,27 +196,6 @@ class CloudVisionBackend:
             self.budget.record()
         return {"text": text, "usage": usage}
 
-    def judge_text(self, prompt):
-        """纯文本极速复核（不传图）：给事件连续性判断用；失败返回 None。"""
-        if self.budget is not None:
-            allowed, _reason = self.budget.check()
-            if not allowed:
-                return None
-        caller = getattr(self.provider, "understand_text", None)
-        if not callable(caller):
-            return None
-        try:
-            result = caller(prompt, [], context={"frames": 0})
-        except Exception:  # noqa: BLE001
-            return None
-        text = result.get("text") if isinstance(result, dict) else result
-        text = str(text or "").strip()
-        if not text:
-            return None
-        if self.budget is not None:
-            self.budget.record()
-        return text
-
     def warmup(self, *, timeout_s=None):
         """云端无本地加载开销，这里只做"配置完整"检查，不发请求。"""
         ok = bool(getattr(self.provider, "key", "")) and bool(
@@ -269,10 +248,6 @@ def build_cloud_backend(l3_cfg, *, provider_factory=None):
             "api_key_ref": l3_cfg.get("api_key_ref"),
             "key_env": l3_cfg.get("key_env") or "SCAM_CLOUD_KEY",
             "timeout": float(l3_cfg.get("timeout") or 60.0),
-            # 协议与重试：缺省值保持既有行为（openai / 不重试）。
-            "protocol": l3_cfg.get("protocol") or "openai",
-            "max_attempts": int(l3_cfg.get("max_attempts") or 1),
-            "retry_after_cap": float(l3_cfg.get("retry_after_cap") or 30.0),
         })
     except Exception as exc:  # noqa: BLE001
         return None, "构建云端通道失败（%s）" % (type(exc).__name__,)

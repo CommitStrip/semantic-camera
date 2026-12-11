@@ -3,7 +3,7 @@ import time
 from types import SimpleNamespace
 
 from scam.recorder import RetentionPolicy
-from scam.win11_convergence import ConvergenceRuntime, _event_retention, _recording_params
+from scam.nvr_runtime import ConvergenceRuntime, _event_retention, _recording_params
 from scam.event_store import EventStore
 from tests.test_db_migration_and_pin import _open_and_close_event
 
@@ -139,22 +139,20 @@ def test_low_watermark_stops_and_publishes_once(tmp_path, monkeypatch):
         runtime.store.close()
 
 
-def test_secret_prefix_is_plaintext_input_and_corrupt_entries_survive(tmp_path, monkeypatch):
-    import pytest
-    if os.name != 'nt':
-        pytest.skip('native Windows DPAPI')
+def test_legacy_dpapi_entries_are_stored_raw_but_never_returned(tmp_path, monkeypatch):
+    """现行为合同：``dpapi:`` 前缀条目原样落盘、读取时按不可用丢弃，
+    绝不当明文返回；损坏条目同样丢弃，完好条目不受影响。"""
     import json
     from scam import secrets
-    monkeypatch.setenv('LOCALAPPDATA', str(tmp_path))
+    monkeypatch.chdir(tmp_path)
     assert secrets.set_secret('literal', 'dpapi:literal-value')
-    assert secrets.get_secret('literal') == 'dpapi:literal-value'
+    assert secrets.get_secret('literal') is None
     path = secrets.secrets_path()
     raw = json.loads(path.read_text(encoding='utf-8'))
     raw.update(broken='dpapi:invalid!', old='old-value')
     path.write_text(json.dumps(raw), encoding='utf-8')
     assert secrets.get_secret('old') == 'old-value'
-    migrated = json.loads(path.read_text(encoding='utf-8'))
-    assert migrated['broken'] == 'dpapi:invalid!'
+    assert secrets.get_secret('broken') is None
 
 
 def test_migration_failure_rolls_back_ddl_and_version(tmp_path, monkeypatch):

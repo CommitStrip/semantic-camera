@@ -62,7 +62,7 @@ def run_stage(name, video, *, work_dir, model_path, seconds,
               evidence=None):
     """跑一个能力档位；返回结构化结果（不抛异常给调用方）。"""
     _ensure_path()
-    from scam.win11_convergence import build_runtime
+    from scam.nvr_runtime import build_runtime
 
     work = Path(work_dir) / name
     work.mkdir(parents=True, exist_ok=True)

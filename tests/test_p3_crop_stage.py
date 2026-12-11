@@ -10,7 +10,7 @@ from scam.event_projector import EventProjector
 from scam.event_store import EventStore
 from scam.observation import Observation
 from scam.p3_crop_stage import boxes_from_observations, crop_stage
-from scam.win11_l2_contract import L2Budget, RelationCandidate, Uncertainty
+from scam.l2_contract import L2Budget, RelationCandidate, Uncertainty
 
 
 def _event(db):

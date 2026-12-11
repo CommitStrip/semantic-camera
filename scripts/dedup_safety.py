@@ -48,7 +48,7 @@ def run(video, *, conf=0.05, seconds=90.0):
     import sqlite3
     import time
     _ensure_path()
-    from scam.win11_convergence import build_runtime
+    from scam.nvr_runtime import build_runtime
 
     work = Path(tempfile.mkdtemp(prefix="scam-dedup-safe-"))
     db = work / "e.db"

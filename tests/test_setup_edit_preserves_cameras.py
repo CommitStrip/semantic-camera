@@ -13,7 +13,7 @@ import json
 def _venue():
     return {
         "version": "0.3", "policy_defaults": "generic",
-        "venue": "win11-workstation",
+        "venue": "workstation",
         "l3": {"enabled": False}, "recording": {"enabled": False},
         "cameras": [
             {"id": "front", "name": "Front", "enabled": False,
@@ -41,7 +41,7 @@ def _payload():
 
 
 def _merge(existing=None, payload=None):
-    from scam.win11_setup import merge_venue_for_edit
+    from scam.setup_wizard import merge_venue_for_edit
     return merge_venue_for_edit(
         copy.deepcopy(existing if existing is not None else _venue()),
         payload if payload is not None else _payload())
@@ -80,7 +80,7 @@ def test_other_camera_untouched():
 def test_unreadable_venue_rejected():
     """原档案不可读：明确报错，绝不退回首次创建逻辑。"""
     import pytest
-    from scam.win11_setup import SetupRejected, merge_venue_for_edit
+    from scam.setup_wizard import SetupRejected, merge_venue_for_edit
     with pytest.raises(SetupRejected) as excinfo:
         merge_venue_for_edit(None, _payload())
     assert "E-W11-004" in str(excinfo.value)
@@ -92,7 +92,7 @@ def test_handle_save_rejects_unreadable_venue_keeps_file(tmp_path):
     import urllib.error
     import urllib.request
 
-    from scam.win11_setup import SetupServer, SetupState, SetupHandler
+    from scam.setup_wizard import SetupServer, SetupState, SetupHandler
 
     cfg = tmp_path / "venue.json"
     original = json.dumps(_venue(), ensure_ascii=False)

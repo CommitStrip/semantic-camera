@@ -74,7 +74,7 @@ def test_error_is_redacted(tmp_path):
 def test_workbench_state_uses_runtime_event_db():
     """根因：工作台读的库必须与运行时写的库一致（不再用 default_db()）。"""
     import inspect
-    from scam import win11_convergence as wc
+    from scam import nvr_runtime as wc
     src = inspect.getsource(wc.main)
     assert "WorkbenchState(event_db" in src, (
         "工作台仍用 default_db() 构造，与运行时事件库不一致")

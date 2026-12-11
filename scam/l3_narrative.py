@@ -22,12 +22,11 @@ import time
 SECTIONS = ("依据", "推断", "不确定")
 
 PROMPT_TEMPLATE = (
-    "下面是同一个监控事件按时间顺序的记录。请只用这些材料回答，"
+    "下面是同一个监控事件的已有观察与画面描述。请只用这些材料回答，"
     "不要补充材料里没有的东西，不要编造时间、地点或身份。\n"
     "事件时间区间：{window}\n"
     "检测到的对象：{facts}\n"
-    "过程记录（按时间先后）：\n{timeline}\n"
-    "最新画面描述：{description}\n"
+    "画面描述：{description}\n"
     "推断只能用来解释材料里已有的事实，不要引入材料中没有的人物、身份、"
     "职业或物品；不确定的部分不要猜。\n"
     "请严格按三行输出：\n"
@@ -50,13 +49,8 @@ def _clock(epoch):
         return "未知"
 
 
-def build_prompt(*, window, facts, description, timeline=None):
-    """构造叙事提示词。空材料如实写“无”，不编。
-
-    timeline 是事件内的分段描述 [(起始时刻, 文本), ...]，按时间排好。
-    它才是叙事的真正依据：单条描述只能说明某一刻，跨事件的"为什么"
-    必须靠过程推出来。为空时退回只给最新那条（旧调用方兼容）。
-    """
+def build_prompt(*, window, facts, description):
+    """构造叙事提示词。空材料如实写“无”，不编。"""
     if window:
         window_text = "起于 %s，约 %s 秒" % (
             _clock(window[0]),
@@ -64,31 +58,8 @@ def build_prompt(*, window, facts, description, timeline=None):
     else:
         window_text = "无"
     fact_text = "、".join(str(item) for item in (facts or ())) or "无（未做对象检测）"
-    lines = []
-    for entry in (timeline or ()):
-        try:
-            start, text = entry[0], entry[1]
-        except (TypeError, IndexError):
-            continue
-        stamp = _offset_label(window, start)
-        body = str(text or "").strip()
-        if body:
-            lines.append("- %s%s" % (stamp, body))
-    timeline_text = "\n".join(lines) if lines else "无分段记录"
     return PROMPT_TEMPLATE.format(window=window_text, facts=fact_text,
-                                 timeline=timeline_text,
                                  description=(description or "无"))
-
-
-def _offset_label(window, start):
-    """把分段起点写成"第 N 秒"，模型不需要看 epoch 秒。"""
-    try:
-        base = float(window[0])
-        at = float(start)
-    except (TypeError, ValueError, IndexError):
-        return ""
-    offset = max(0.0, at - base)
-    return "第 %d 秒：" % int(round(offset))
 
 
 def parse_narrative(text):

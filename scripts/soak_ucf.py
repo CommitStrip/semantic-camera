@@ -54,7 +54,7 @@ def run_one(video_path, *, work_dir, model_path, seconds=None,
             upscale_to=None, detector_model="models/person-detector.onnx",
             evidence_path=None):
     _ensure_path()
-    from scam.win11_convergence import build_runtime
+    from scam.nvr_runtime import build_runtime
 
     work = Path(work_dir)
     work.mkdir(parents=True, exist_ok=True)

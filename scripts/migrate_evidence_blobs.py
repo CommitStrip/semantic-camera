@@ -23,8 +23,8 @@ from scam.evidence_migration import apply, plan, render_text  # noqa: E402
 
 
 def _default_storage():
-    from scam.editions import WIN11_WORKSTATION
-    return os.path.dirname(WIN11_WORKSTATION.default_db())
+    from scam.editions import LINUX_NVR
+    return os.path.dirname(LINUX_NVR.default_db())
 
 
 def main(argv=None):

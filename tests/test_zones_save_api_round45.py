@@ -25,7 +25,7 @@ ZONE_B = [{"id": "zoneB", "name": "B", "cells": [200], "rules": []}]
 
 VENUE = {
     "version": "0.3", "policy_defaults": "generic",
-    "venue": "win11-workstation", "l3": {"enabled": False},
+    "venue": "workstation", "l3": {"enabled": False},
     "recording": {"enabled": False},
     "cameras": [{
         "id": "front", "name": "F", "enabled": True,

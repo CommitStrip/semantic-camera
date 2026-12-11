@@ -29,8 +29,6 @@ export function cameraTile(options) {
     || detectorDown;
   const selected = opts.selected === true;
   const frameUrl = opts.frameUrl || camera.frame_url || null;
-  const streamUrl = opts.streamUrl || camera.stream_url || null;
-  const initialSrc = streamUrl || frameUrl;
 
   const message = h('div.center-msg');
   const overlayTop = h('div.ov.top');
@@ -44,30 +42,17 @@ export function cameraTile(options) {
   // 示例画面——那会让"未连接"看起来像有一张画面。
   feed.appendChild(h('div.scene'));
 
-  const hasFrame = online && opts.hasFrame !== false && Boolean(initialSrc);
+  const hasFrame = online && opts.hasFrame !== false && Boolean(frameUrl);
   if (hasFrame) {
-    const usingStream = Boolean(streamUrl);
     const img = h('img', {
-      src: initialSrc,
+      src: frameUrl,
       alt: '',
       loading: 'lazy',
       decoding: 'async',
-      dataset: {
-        stream: usingStream ? 'mjpeg' : 'snapshot',
-        ...(frameUrl ? { fallbackUrl: frameUrl } : {}),
-        ...(streamUrl ? { streamUrl } : {}),
-      },
       style: { position: 'absolute', inset: '0', width: '100%',
         height: '100%', objectFit: 'cover' },
     });
-    let fellBack = false;
     img.addEventListener('error', () => {
-      if (!fellBack && img.dataset.stream === 'mjpeg' && frameUrl) {
-        fellBack = true;
-        img.dataset.stream = 'snapshot';
-        img.src = frameUrl;
-        return;
-      }
       img.remove();
       if (!message.childNodes.length) {
         message.appendChild(icon('video-off'));

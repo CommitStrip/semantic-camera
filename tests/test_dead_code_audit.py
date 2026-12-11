@@ -1,15 +1,7 @@
-"""交付前核查：收敛链不得依赖旧重型调度，且不得误删在用的模块。
+"""交付前核查：收敛链不得依赖旧重型调度模块。
 
-方案 §P5 第 3 条要求移除"无人调用的第二代重型调度死代码
-（win11_l2_runtime.py 等）"。实际核查结果与之不符：
-
-- `win11_l2_runtime` 被 **Linux NVR 入口**（`scam/nvr.py`）使用；
-- Win11 收敛链（`win11_convergence`）**完全不引用它**。
-
-两个产品共用一个 `scam/` 包，删掉会直接打断 Linux NVR。
-因此正确的约束是"**收敛链不依赖旧调度**"，而不是"删掉这个文件"。
-
-本模块把这条约束固化为测试，防止将来又把旧链接回来。
+旧重型调度与旧事件进度模块已随去 Windows 化闭包删除；
+本模块把"不得把旧链接回来"固化为测试。
 """
 
 from __future__ import annotations
@@ -20,9 +12,9 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 SCAM = REPO / "scam"
 
-#: 收敛链的入口模块（Win11 唯一生产入口 + 其直接装配面）。
+#: 收敛链的入口模块（生产入口 + 其直接装配面）。
 CONVERGENCE_ENTRIES = (
-    "win11_convergence",
+    "nvr_runtime",
     "understanding_worker",
     "event_store",
     "event_projector",
@@ -97,13 +89,13 @@ def test_convergence_closure_excludes_legacy_schedulers():
         "收敛链又依赖回旧调度了：%s" % (offenders,))
 
 
-def test_win11_entry_does_not_import_legacy():
-    """Win11 收敛入口自身不得出现旧模块引用。"""
-    entry = SCAM / "win11_convergence.py"
+def test_convergence_entry_does_not_import_legacy():
+    """收敛入口自身不得出现旧模块引用。"""
+    entry = SCAM / "nvr_runtime.py"
     assert entry.is_file()
     text = entry.read_text(encoding="utf-8", errors="ignore")
     for name in LEGACY_MODULES:
-        assert name not in text, "Win11 收敛入口引用了旧模块：" + name
+        assert name not in text, "收敛入口引用了旧模块：" + name
 
 
 def test_all_scam_modules_are_reachable_or_documented():

@@ -39,7 +39,7 @@ def test_debug_reads_only_ui_events_detail_endpoint():
     # 页面只用 uiEventDetail；不再直接碰旧版 v2/旧库详情端点。
     assert "api.uiEventDetail" in advanced
     assert "api.eventDetail(" not in advanced
-    assert "/api/event-facts" not in advanced
+    assert "/api/v2/events" not in advanced
     assert "/api/events/" not in advanced
 
     # 地址只在 api.js 里固定一次，且确实是 /api/ui/events/<id>。

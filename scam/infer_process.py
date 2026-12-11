@@ -5,15 +5,15 @@
 会被一并拖住；崩溃则直接带走整个服务。
 
 设计要点（不另起框架，复用既有进程管理）：
-- Windows 兼容：multiprocessing 用 spawn 上下文（Windows 只有 spawn），
-  入口带 __main__ 保护，子进程 import 本模块不会再起一层；
+- multiprocessing 用 spawn 上下文，入口带 __main__ 保护，子进程
+  import 本模块不会再起一层；
 - 模型只在**子进程内**加载，绝不跨进程传模型实例/GPU 对象；管道里只走
   可序列化的字节（JPEG/b64 与元数据）；
 - 请求/结果按身份五元 (run_id, camera_id, event_id, stage, request_seq)
   严格绑定，身份不符或运行已换代的结果一律拒绝；
 - 队列有界：满了明确背压（accepted=False + 原因），不静默丢已接受任务；
 - 重启次数有界；崩溃/超时/加载失败如实上报，绝不转成成功；
-- 停止时终止子进程并回收，不留孤儿（Windows 下并入 kill-on-close job）。
+- 停止时终止子进程并回收，不留孤儿。
 
 云端调用不经过本模块：网络请求不值得为每个请求创建进程。
 """
@@ -184,7 +184,7 @@ def _worker_main(conn, config):
       子 -> 父: {"kind": "ready", "pid": n} 或 {"kind": "ready_failed", ...}
                 {"kind": "result", "result": <wire>}
 
-    模型对象绝不离开本函数作用域——跨进程传模型实例在 Windows 上必然失败。
+    模型对象绝不离开本函数作用域——跨进程传模型实例必然失败。
     """
     import os as _os
     pid = _os.getpid()
@@ -288,7 +288,7 @@ def _build_provider(config):
     kind = str(config.get("provider_kind") or "local")
     if kind == "fake":
         return _FakeWorkerProvider(config)
-    from .win11_l3_backend import LocalTransformersL3Backend
+    from .l3_backend import LocalTransformersL3Backend
     model_path = config.get("model_path")
     if not model_path:
         raise IsolationError("model_path required", code="bad_config")
