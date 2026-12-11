@@ -446,9 +446,9 @@ def test_events_page_list_and_load_more_pagination(qt_app):
         assert page.event_list.count() == 2
         assert (
             page.event_list.item(0).text()
-            == "2026-12-02T09:10:00 · 门口 · person · pending\n门口出现人员"
+            == "12-02 09:10 · 门口 · person · pending\n门口出现人员"
         )
-        assert page.event_list.item(1).text() == "2026-12-02T09:11:00 · 院子 ·  · \n"
+        assert page.event_list.item(1).text() == "12-02 09:11 · 院子"
         assert page.load_more_btn.text() == copy_dict["events"]["loadMore"]
         assert page.load_more_btn.isVisible() is True
 
@@ -664,7 +664,9 @@ def test_playback_page_renders_timeline_segments_gaps_and_events(qt_app):
         assert page.event_list.count() == 2
         assert (
             page.event_list.item(0).text()
-            == f"{base_ts + 300.0} · 门口 · person · pending\n门口出现人员"
+            == __import__("datetime").datetime.fromtimestamp(
+                base_ts + 300.0
+            ).strftime("%m-%d %H:%M") + " · 门口 · person · pending\n门口出现人员"
         )
         assert page.empty_state_label.isVisible() is False
 
@@ -3963,3 +3965,33 @@ def test_recent_event_line_honest_gaps():
     assert ld._format_recent_event_line(
         {"event_id": "e", "t_start": None, "camera": "c", "text": None}
     ) == " · c · "
+
+
+def test_event_row_format_pinned_and_honest_gaps():
+    """事件页/回放页共用行格式：时间格式化、非空段连接、第二行仅非空追加。"""
+    assert ld._format_event_row(
+        {
+            "event_id": "e",
+            "t_start": "2026-12-11T21:49:00",
+            "camera_name": "Cam Unatt",
+            "category": "",
+            "state": "closed",
+            "text": "有人停留",
+        }
+    ) == "12-11 21:49 · Cam Unatt · closed\n有人停留"
+    # 全空段：时间缺失/不可解析如实留空，不产生双间隔点，无空行
+    assert ld._format_event_row(
+        {"event_id": "e", "t_start": None, "text": None}
+    ) == ""
+    assert ld._format_event_row(
+        {"event_id": "e", "t_start": "not-a-ts", "camera_name": "门口"}
+    ) == "门口"
+    # epoch 秒时间形态
+    import re
+
+    assert re.match(
+        r"^\d{2}-\d{2} \d{2}:\d{2} · Cam · closed$",
+        ld._format_event_row(
+            {"t_start": 1765411200, "camera_name": "Cam", "state": "closed"}
+        ),
+    )

@@ -1474,15 +1474,25 @@ class DesktopApi:
 
 
 def _format_event_row(card: dict[str, Any]) -> str:
-    """事件页与回放页共用的事件行文本格式。"""
-    t_start = "" if card.get("t_start") is None else str(card["t_start"])
-    camera_name = (
-        "" if card.get("camera_name") is None else str(card["camera_name"])
+    """事件页与回放页共用的事件行文本格式。
+
+    时间位经 _parse_timestamp 格式化为「MM-DD HH:MM」（与首页时间线行同
+    约定；缺失或不可解析如实留空）；非空段以「 · 」连接；第二行文本仅
+    非空才追加（text 缺失不产生空行）。
+    """
+    ts = _parse_timestamp(card.get("t_start"))
+    time_str = (
+        datetime.fromtimestamp(ts).strftime("%m-%d %H:%M") if ts is not None else ""
     )
-    category = "" if card.get("category") is None else str(card["category"])
-    state = "" if card.get("state") is None else str(card["state"])
+    parts = [
+        time_str,
+        "" if card.get("camera_name") is None else str(card["camera_name"]),
+        "" if card.get("category") is None else str(card["category"]),
+        "" if card.get("state") is None else str(card["state"]),
+    ]
+    head = " · ".join(p for p in parts if p)
     text = "" if card.get("text") is None else str(card["text"])
-    return f"{t_start} · {camera_name} · {category} · {state}\n{text}"
+    return f"{head}\n{text}" if text else head
 
 
 def _format_recent_event_line(card: dict[str, Any]) -> str:
