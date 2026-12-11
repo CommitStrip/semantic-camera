@@ -1106,7 +1106,8 @@ class LocalTransformers:
 def build_local_transformers(model_path, *, timeout=120, dtype=None,
                             precision_mode=None,
                             attention_implementation=None,
-                            vision_chunk_size=None, max_new_tokens=None):
+                            vision_chunk_size=None, max_new_tokens=None,
+                            device=None):
     """构造本地 transformers VLM。**唯一**的装配入口。
 
     为什么单独抽出来：环境识别与事件理解原本各自拼一遍参数，
@@ -1116,7 +1117,8 @@ def build_local_transformers(model_path, *, timeout=120, dtype=None,
         ("precision_mode", precision_mode),
         ("attention_implementation", attention_implementation),
         ("vision_chunk_size", vision_chunk_size),
-        ("max_new_tokens", max_new_tokens)) if value is not None}
+        ("max_new_tokens", max_new_tokens),
+        ("device", device)) if value is not None}
     return LocalTransformers(model_path, timeout=timeout, dtype=dtype,
                              **options)
 
@@ -1159,7 +1161,8 @@ def build_provider(cfg):
                 precision_mode=cfg.get("precision_mode"),
                 attention_implementation=cfg.get("attention_implementation"),
                 vision_chunk_size=cfg.get("vision_chunk_size"),
-                max_new_tokens=cfg.get("max_new_tokens"))
+                max_new_tokens=cfg.get("max_new_tokens"),
+                device=cfg.get("device"))
         if ch == "hf-vlm":
             # 通用 HF 视觉语言模型（processor + generate）：不绑定模型族。
             # 与 transformers 通道并列而非替换——后者保留给 InternVL，
