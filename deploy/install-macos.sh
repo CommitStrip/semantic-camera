@@ -38,6 +38,16 @@ if [[ "${1:-}" == "--with-local-model" ]]; then
   .venv/bin/pip install -e ".[local-model]"
 fi
 
+if ! .venv/bin/python -c "import vus" >/dev/null 2>&1; then
+  VUS_SRC="${SCAM_VUS_REPO:-git+https://github.com/CommitStrip/video-understanding-skill.git}"
+  echo "[macOS] 安装上游观察引擎 VUS: $VUS_SRC"
+  if [[ -d "$VUS_SRC" ]]; then
+    .venv/bin/pip install --no-deps -e "$VUS_SRC"
+  else
+    .venv/bin/pip install --no-deps "$VUS_SRC"
+  fi
+fi
+
 DATA_DIR="$HOME/Library/Application Support/semantic-camera"
 mkdir -p "$DATA_DIR/storage" "$DATA_DIR/models"
 

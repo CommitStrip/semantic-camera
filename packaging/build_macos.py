@@ -63,6 +63,9 @@ def build_pyinstaller_backend(backend_dest: Path) -> None:
         "--distpath", str(WORK_ROOT / "pyinstaller-dist"),
         "--workpath", str(WORK_ROOT / "pyinstaller-work"),
         "--specpath", str(WORK_ROOT),
+        "--exclude-module", "tests",
+        "--exclude-module", "pytest",
+        "--exclude-module", "vus",
         "--add-data", f"{REPO / 'scam' / 'ui'}:scam/ui",
         str(BACKEND_ENTRY),
     ]
@@ -73,6 +76,11 @@ def build_pyinstaller_backend(backend_dest: Path) -> None:
     if backend_dest.exists():
         shutil.rmtree(backend_dest)
     shutil.copytree(built_dir, backend_dest)
+    if os.environ.get("SCAM_BUILD_SKIP_VUS_VENDOR") != "1":
+        sys.path.insert(0, str(REPO))
+        from scripts.vendor_vus import vendor as vendor_vus
+        vendored = vendor_vus(backend_dest)
+        print(f"[build_macos] VUS 精简运行时已内置：{vendored['files']} 个文件")
 
 
 def assemble_app_bundle(*, shell_only: bool = False) -> Path:
