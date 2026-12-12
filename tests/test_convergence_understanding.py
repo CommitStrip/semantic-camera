@@ -71,6 +71,8 @@ def test_runtime_writes_one_description_version(tmp_path):
     try:
         assert _wait(lambda: runtime.understanding.status()["ok"] >= 1)
         event_id = runtime.store.list_open_events()[0]["event_id"]
+        # ok 计数在写事务内递增，提交可能稍晚于计数可见。
+        assert _wait(lambda: len(runtime.store.description_versions(event_id)) >= 1)
         versions = runtime.store.description_versions(event_id)
         assert len(versions) == 1
         assert versions[0]["model_ref"] == "m1"
