@@ -54,6 +54,11 @@ def build_swift_shell(output_binary: Path) -> None:
 
 
 def build_pyinstaller_backend(backend_dest: Path) -> None:
+    model = REPO / "models" / "rtmdet-n-person.onnx"
+    if not model.is_file():
+        raise RuntimeError(
+            f"缺少随包检测模型 {model}；先运行 "
+            "python scripts/fetch_models.py --model rtmdet-n-person")
     cmd = [
         sys.executable, "-m", "PyInstaller",
         "--noconfirm",
