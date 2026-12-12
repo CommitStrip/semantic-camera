@@ -182,7 +182,10 @@ def _run_preflight_cli(argv, *, edition, description):
     parser.add_argument("--config", default=edition.default_config())
     parser.add_argument("--report", default=default_report_path(edition))
     args = parser.parse_args(argv)
-    report = collect_preflight(args.config, edition=edition)
+    if edition is WIN11_WORKSTATION:
+        report = collect_preflight(args.config)
+    else:
+        report = collect_preflight(args.config, edition=edition)
     write_report(args.report, report)
     summary = report["summary"]
     print("[OK] 自动预检通过" if summary["launch_ready"] else

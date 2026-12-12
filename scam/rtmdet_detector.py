@@ -34,6 +34,8 @@ class RTMDet:
                  input_size=None, providers=None):
         self.classes = list(classes or DEFAULT_SURVEILLANCE_CLASSES)
         self.conf = float(conf)
+        self._model_path = model_path
+        self._allow_cpu_fallback = providers is None
         self.sess = create_ort_session(
             model_path, providers=providers, options=session_options()
         )
@@ -61,7 +63,26 @@ class RTMDet:
         if frame_bgr is None or getattr(frame_bgr, "size", 0) == 0:
             return []
         blob, scale, left, top = self._letterbox(frame_bgr)
-        outputs = self.sess.run(None, {self.input_name: blob})
+        try:
+            outputs = self.sess.run(None, {self.input_name: blob})
+        except Exception as exc:  # noqa: BLE001
+            if not self._allow_cpu_fallback:
+                raise
+            active = getattr(self.sess, "get_providers", lambda: [])()
+            if active == ["CPUExecutionProvider"]:
+                raise
+            import logging
+            logging.getLogger(__name__).warning(
+                "ORT 硬件推理失败（%s），自动回退 CPUExecutionProvider",
+                type(exc).__name__,
+            )
+            self._allow_cpu_fallback = False
+            self.sess = create_ort_session(
+                self._model_path,
+                providers=["CPUExecutionProvider"],
+                options=session_options(),
+            )
+            outputs = self.sess.run(None, {self.input_name: blob})
         dets = outputs[0][0]
         labels = outputs[1][0] if len(outputs) > 1 else None
         height, width = frame_bgr.shape[:2]

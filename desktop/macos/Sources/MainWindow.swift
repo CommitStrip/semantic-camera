@@ -1,7 +1,8 @@
 import Cocoa
 import WebKit
 
-final class MainWindowController: NSWindowController, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate {
+final class MainWindowController: NSWindowController, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
+    private static let themeDefaultsKey = "scam.ui.theme"
     private let webView: WKWebView
     private let session: BackendSession
     private var allowedOrigin: String?
@@ -10,10 +11,17 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
     init(session: BackendSession) {
         self.session = session
 
+        let savedMode = UserDefaults.standard.string(forKey: Self.themeDefaultsKey) ?? "system"
+        let safeMode = (savedMode == "dark" || savedMode == "light" || savedMode == "system") ? savedMode : "system"
+
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
         let platformScript = WKUserScript(
-            source: "document.documentElement.setAttribute('data-platform','macos');document.documentElement.setAttribute('data-macos-app','true');",
+            source: """
+            document.documentElement.setAttribute('data-platform','macos');
+            document.documentElement.setAttribute('data-macos-app','true');
+            try { localStorage.setItem('scam.ui.theme', '\(safeMode)'); } catch (e) {}
+            """,
             injectionTime: .atDocumentStart,
             forMainFrameOnly: true
         )
@@ -34,10 +42,34 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
         window.contentView = webView
 
         super.init(window: window)
+        config.userContentController.add(self, name: "theme")
+        applyWindowAppearance(mode: safeMode)
         window.delegate = self
         webView.navigationDelegate = self
         webView.uiDelegate = self
         loadStatusPage(title: "正在启动值守服务…", detail: "请稍候，本机工作台准备完成后将自动打开。")
+    }
+
+    private func applyWindowAppearance(mode: String) {
+        switch mode {
+        case "dark":
+            window?.appearance = NSAppearance(named: .darkAqua)
+        case "light":
+            window?.appearance = NSAppearance(named: .aqua)
+        default:
+            window?.appearance = nil
+        }
+    }
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.name == "theme",
+              let payload = message.body as? [String: Any],
+              let mode = payload["mode"] as? String,
+              mode == "dark" || mode == "light" || mode == "system" else {
+            return
+        }
+        UserDefaults.standard.set(mode, forKey: Self.themeDefaultsKey)
+        applyWindowAppearance(mode: mode)
     }
 
     @available(*, unavailable)

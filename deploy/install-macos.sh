@@ -38,13 +38,19 @@ if [[ "${1:-}" == "--with-local-model" ]]; then
   .venv/bin/pip install -e ".[local-model]"
 fi
 
-if ! .venv/bin/python -c "import vus" >/dev/null 2>&1; then
-  VUS_SRC="${SCAM_VUS_REPO:-git+https://github.com/CommitStrip/video-understanding-skill.git}"
-  echo "[macOS] 安装上游观察引擎 VUS: $VUS_SRC"
-  if [[ -d "$VUS_SRC" ]]; then
-    .venv/bin/pip install --no-deps -e "$VUS_SRC"
+if ! .venv/bin/python -c "from scam.vus_runtime import ensure_vus_importable; ensure_vus_importable()" >/dev/null 2>&1; then
+  VUS_COMMIT="$(.venv/bin/python -c "from scam.vus_runtime import VUS_TESTED_COMMIT; print(VUS_TESTED_COMMIT)")"
+  if [[ -n "${SCAM_VUS_REPO:-}" && -d "$SCAM_VUS_REPO" ]]; then
+    echo "[macOS] 安装本地上游观察引擎 VUS: $SCAM_VUS_REPO"
+    .venv/bin/pip install --no-deps -e "$SCAM_VUS_REPO"
   else
-    .venv/bin/pip install --no-deps "$VUS_SRC"
+    VUS_DIR="$REPO_DIR/.venv/src/vus"
+    echo "[macOS] 检出并安装锁定版本上游观察引擎 VUS ($VUS_COMMIT)..."
+    rm -rf "$VUS_DIR"
+    mkdir -p "$(dirname "$VUS_DIR")"
+    git clone https://github.com/CommitStrip/video-understanding-skill.git "$VUS_DIR"
+    git -C "$VUS_DIR" checkout "$VUS_COMMIT"
+    .venv/bin/pip install --no-deps -e "$VUS_DIR"
   fi
 fi
 
