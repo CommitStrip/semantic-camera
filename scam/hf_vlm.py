@@ -81,6 +81,34 @@ def _bound_side(frame_bgr, max_side=MAX_FRAME_SIDE):
                       interpolation=cv2.INTER_AREA)
 
 
+def resolve_torch_device(device=None, *, torch_mod=None):
+    """解析 PyTorch 推理设备。
+
+    - None / ""：保持调用方默认（CPU），不隐式切换设备。
+    - "auto"：优先 cuda，其次 Apple Silicon mps，最后 cpu。
+    - "mps"：校验 torch.backends.mps.is_available()，不可用时 fail-closed 报错。
+    """
+    if device is None:
+        return None
+    text = str(device).strip().lower()
+    if not text:
+        return None
+    if torch_mod is None:
+        import torch as torch_mod
+    mps_backend = getattr(getattr(torch_mod, "backends", None), "mps", None)
+    mps_ok = bool(mps_backend is not None and mps_backend.is_available())
+    if text == "auto":
+        cuda = getattr(torch_mod, "cuda", None)
+        if cuda is not None and cuda.is_available():
+            return "cuda"
+        if mps_ok:
+            return "mps"
+        return "cpu"
+    if text == "mps" and not mps_ok:
+        raise RuntimeError("PyTorch MPS 不可用（需 Apple Silicon macOS 与支持 MPS 的 PyTorch）")
+    return text
+
+
 class HFVisionProvider:
     """标准 Hugging Face 视觉语言模型（processor + generate）。
 
@@ -149,8 +177,10 @@ class HFVisionProvider:
                     local_files_only=True, low_cpu_mem_usage=True,
                     torch_dtype=torch_dtype)
                 model.eval()
-                if self.device:
-                    model.to(self.device)
+                resolved_device = resolve_torch_device(self.device, torch_mod=torch)
+                if resolved_device:
+                    model.to(resolved_device)
+                self._resolved_device = resolved_device
                 self._processor = processor
                 self._model = model
                 self._load_error = None
@@ -260,6 +290,9 @@ class HFVisionProvider:
             messages, add_generation_prompt=True, tokenize=False)
         inputs = self._processor(text=[chat_text], images=images,
                                  return_tensors="pt", padding=True)
+        target_device = getattr(self, "_resolved_device", None)
+        if target_device and hasattr(inputs, "to"):
+            inputs = inputs.to(target_device)
         with torch.no_grad():
             generated = self._model.generate(
                 **inputs, max_new_tokens=self.max_new_tokens, do_sample=False)

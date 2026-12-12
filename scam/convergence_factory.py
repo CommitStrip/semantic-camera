@@ -22,7 +22,7 @@ DEFAULT_EVENT_RETENTION_DAYS = 30
 
 L2_SUPPORTED_BACKENDS = ("unlimited-svg", "relsgg", "legacy")
 _L3_PERF_KEYS = ("dtype", "precision_mode", "attention_implementation",
-                 "vision_chunk_size")
+                 "vision_chunk_size", "device")
 _GATED_LAYERS = ("l2", "l4", "superres", "habituation")
 
 
@@ -609,6 +609,7 @@ def _build_local_backend(l3_cfg):
                 "timeout": float(l3_cfg.get("timeout") or 120.0),
                 "max_new_tokens": l3_cfg.get("max_new_tokens"),
                 "dtype": l3_cfg.get("dtype") or "float32",
+                "device": l3_cfg.get("device"),
             })
             return LocalTransformersL3Backend(
                 provider=provider,

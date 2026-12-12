@@ -55,15 +55,12 @@ class YoloOnnxDetector:
     """YOLO11/8 系列 ONNX 检测器；只输出 person。"""
 
     def __init__(self, model_path, conf=0.40, size=640,
-                 providers=("CPUExecutionProvider",)):
-        import onnxruntime as ort
-        options = ort.SessionOptions()
-        # 与其余检测器同口径：模型加载时的 initializer 警告不影响推理结果，
-        # 却会在每次启动写掉数百 KB 日志。
-        options.log_severity_level = 3          # 3 = ERROR
-        self.session = ort.InferenceSession(
-            str(model_path), sess_options=options,
-            providers=list(providers))
+                 providers=None):
+        from .detector_base import create_ort_session, session_options
+
+        self.session = create_ort_session(
+            model_path, providers=providers, options=session_options()
+        )
         self.input_name = self.session.get_inputs()[0].name
         self.conf = float(conf)
         self.size = int(size)

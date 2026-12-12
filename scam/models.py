@@ -706,7 +706,7 @@ class LocalTransformers:
     def __init__(self, model_path="OpenGVLab/InternVL3_5-1B-Instruct",
                  timeout=120, dtype=None, precision_mode=None,
                  attention_implementation=None, vision_chunk_size=None,
-                 max_new_tokens=200):
+                 max_new_tokens=200, device=None):
         # 单次生成的最大 token 数：200 约等于 250 汉字。要更完整的描述就调大，
         # 代价是解码时间增加；调小会截断在半句上，属于信息丢失。
         self.max_new_tokens = int(max_new_tokens or 200)
@@ -736,6 +736,8 @@ class LocalTransformers:
             raise ValueError("vision_chunk_size supports only explicit integer 1")
         self.attention_implementation = attention_implementation
         self.vision_chunk_size = vision_chunk_size
+        self.device = device
+        self._resolved_device = None
         # 最近一次真实调用的事实记录（捕获测试/证据用；只读，不影响行为）
         self._last_call_info = None
         #: 本地推理**没有服务端用量回传**：字段恒为 None（未知），绝不记 0。
@@ -842,6 +844,11 @@ class LocalTransformers:
         self._configure_precision(model)
         self._configure_attention(model)
         self._configure_vision_execution(model)
+        from .hf_vlm import resolve_torch_device
+        resolved_device = resolve_torch_device(self.device)
+        if resolved_device:
+            model = model.to(resolved_device)
+        self._resolved_device = resolved_device
         self._model = model
         self._tokenizer = _load_tokenizer(
             AutoTokenizer, self.model_path)
@@ -1016,6 +1023,8 @@ class LocalTransformers:
             raise ValueError("全部帧缺失（无实际图像输入）")
         # pixel_values 按帧序沿 patch 维拼接：[Σpatch, 3, 448, 448]
         pv = torch.cat(patches, dim=0)
+        if getattr(self, "_resolved_device", None):
+            pv = pv.to(self._resolved_device)
         num_patches_list = [t.shape[0] for t in patches]
         n_present = len(patches)
 
@@ -1097,7 +1106,8 @@ class LocalTransformers:
 def build_local_transformers(model_path, *, timeout=120, dtype=None,
                             precision_mode=None,
                             attention_implementation=None,
-                            vision_chunk_size=None, max_new_tokens=None):
+                            vision_chunk_size=None, max_new_tokens=None,
+                            device=None):
     """构造本地 transformers VLM。**唯一**的装配入口。
 
     为什么单独抽出来：环境识别与事件理解原本各自拼一遍参数，
@@ -1107,7 +1117,8 @@ def build_local_transformers(model_path, *, timeout=120, dtype=None,
         ("precision_mode", precision_mode),
         ("attention_implementation", attention_implementation),
         ("vision_chunk_size", vision_chunk_size),
-        ("max_new_tokens", max_new_tokens)) if value is not None}
+        ("max_new_tokens", max_new_tokens),
+        ("device", device)) if value is not None}
     return LocalTransformers(model_path, timeout=timeout, dtype=dtype,
                              **options)
 
@@ -1150,7 +1161,8 @@ def build_provider(cfg):
                 precision_mode=cfg.get("precision_mode"),
                 attention_implementation=cfg.get("attention_implementation"),
                 vision_chunk_size=cfg.get("vision_chunk_size"),
-                max_new_tokens=cfg.get("max_new_tokens"))
+                max_new_tokens=cfg.get("max_new_tokens"),
+                device=cfg.get("device"))
         if ch == "hf-vlm":
             # 通用 HF 视觉语言模型（processor + generate）：不绑定模型族。
             # 与 transformers 通道并列而非替换——后者保留给 InternVL，

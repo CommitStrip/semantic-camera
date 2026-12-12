@@ -32,7 +32,8 @@ def models_root():
     base = os.environ.get("LOCALAPPDATA") or os.environ.get("XDG_DATA_HOME")
     if base:
         return Path(base) / "semantic-camera" / "models"
-    return Path.home() / ".local" / "share" / "semantic-camera" / "models"
+    from .platform import app_data_dir
+    return Path(app_data_dir()) / "models"
 
 
 #: 已知模型清单。只收录实测过或正在使用的；未实测的精度不写。

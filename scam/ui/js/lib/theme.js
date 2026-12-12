@@ -32,6 +32,11 @@ function apply() {
   document.documentElement.setAttribute('data-theme-mode', mode);
   // 让浏览器 UI（滚动条、表单控件）跟着变
   document.documentElement.style.colorScheme = theme;
+  try {
+    if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.theme) {
+      window.webkit.messageHandlers.theme.postMessage({ mode, theme });
+    }
+  } catch (error) { /* 非 macOS 原生壳时忽略 */ }
   for (const listener of listeners) {
     try { listener({ mode, theme }); } catch (error) { console.warn(error); }
   }

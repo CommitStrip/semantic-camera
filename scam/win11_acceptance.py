@@ -17,8 +17,8 @@ import shutil
 import sys
 
 from .config import load_venue, validate_venue
-from .editions import WIN11_WORKSTATION
-from .platform import app_data_dir
+from .editions import MACOS_WORKSTATION, WIN11_WORKSTATION
+from .platform import app_data_dir, find_ffmpeg
 
 
 SCHEMA = "scam.win11-preflight/v1"
@@ -53,23 +53,35 @@ def _dependency_checks(find_spec=importlib.util.find_spec):
 
 
 def collect_preflight(config_path=None, *, current_platform=None,
-                      find_spec=importlib.util.find_spec, ffmpeg_path=None):
+                      find_spec=importlib.util.find_spec, ffmpeg_path=None,
+                      edition=None):
     """收集可重复的自动预检结果；不打开摄像头、不加载模型。"""
-    expected_config = Path(WIN11_WORKSTATION.default_config())
+    target_edition = edition or WIN11_WORKSTATION
+    expected_config = Path(target_edition.default_config())
     config = Path(config_path or expected_config)
     current_platform = current_platform or sys.platform
+    if target_edition.platform == "darwin":
+        platform_check = _check("native_macos", current_platform == "darwin",
+                                current_platform)
+        dir_label = "app data directory"
+    else:
+        platform_check = _check("native_windows", current_platform == "win32",
+                                current_platform)
+        dir_label = "LOCALAPPDATA app directory"
     checks = [
-        _check("native_windows", current_platform == "win32",
-               current_platform),
+        platform_check,
         _check("per_user_config", _under(config, Path(app_data_dir())),
-               "inside LOCALAPPDATA app directory" if _under(
+               f"inside {dir_label}" if _under(
                    config, Path(app_data_dir())) else
-               "outside LOCALAPPDATA app directory"),
+               f"outside {dir_label}"),
         _check("config_exists", config.is_file(),
                "present" if config.is_file() else "missing"),
     ]
     checks.extend(_dependency_checks(find_spec))
-    ffmpeg = shutil.which("ffmpeg") if ffmpeg_path is None else ffmpeg_path
+    if ffmpeg_path is None:
+        ffmpeg = find_ffmpeg() if target_edition.platform == "darwin" else shutil.which("ffmpeg")
+    else:
+        ffmpeg = ffmpeg_path
     checks.append(_check("ffmpeg", bool(ffmpeg),
                          "available" if ffmpeg else "missing"))
 
@@ -160,17 +172,20 @@ def write_report(path, report):
     os.replace(temp, target)
 
 
-def default_report_path():
-    return os.path.join(app_data_dir(), "evidence", "win11-preflight.json")
+def default_report_path(edition=None):
+    filename = "macos-preflight.json" if (edition and edition.platform == "darwin") else "win11-preflight.json"
+    return os.path.join(app_data_dir(), "evidence", filename)
 
 
-def main(argv=None):
-    parser = argparse.ArgumentParser(
-        description="Win11发布前自动预检（不替代真实摄像头/安装验收）")
-    parser.add_argument("--config", default=WIN11_WORKSTATION.default_config())
-    parser.add_argument("--report", default=default_report_path())
+def _run_preflight_cli(argv, *, edition, description):
+    parser = argparse.ArgumentParser(description=description)
+    parser.add_argument("--config", default=edition.default_config())
+    parser.add_argument("--report", default=default_report_path(edition))
     args = parser.parse_args(argv)
-    report = collect_preflight(args.config)
+    if edition is WIN11_WORKSTATION:
+        report = collect_preflight(args.config)
+    else:
+        report = collect_preflight(args.config, edition=edition)
     write_report(args.report, report)
     summary = report["summary"]
     print("[OK] 自动预检通过" if summary["launch_ready"] else
@@ -180,6 +195,22 @@ def main(argv=None):
     print(f"[证据] {Path(args.report).resolve()}")
     print("[边界] 未验证真实RTSP、真实模型质量、进程重启、干净安装和长稳")
     return 0 if summary["launch_ready"] else 1
+
+
+def main(argv=None):
+    return _run_preflight_cli(
+        argv,
+        edition=WIN11_WORKSTATION,
+        description="Win11发布前自动预检（不替代真实摄像头/安装验收）",
+    )
+
+
+def macos_main(argv=None):
+    return _run_preflight_cli(
+        argv,
+        edition=MACOS_WORKSTATION,
+        description="macOS发布前自动预检（不替代真实摄像头/安装验收）",
+    )
 
 
 if __name__ == "__main__":
