@@ -93,9 +93,19 @@ def run_video(video, work_dir, model, conf=0.4, disable_coreml=False):
             "kinds": json.loads(row["kinds_seen"] or "[]")})
     for row in conn.execute("SELECT kind, observed_at FROM observations"):
         out["observations"].append([row["kind"], row["observed_at"] - ANCHOR])
-    for row in conn.execute("SELECT kind, t_event, created_at FROM notifications"):
-        out["notifications"].append(
-            [row["kind"], (row["t_event"] or ANCHOR) - ANCHOR])
+    # 静默记录（尚未检出对象）不算提醒；提醒时刻取事件内首个对象观察，
+    # 不能用事件开始时间顶替。
+    for row in conn.execute(
+            "SELECT n.kind, n.t_event, n.payload,"
+            " (SELECT MIN(o.observed_at) FROM event_observations eo"
+            "  JOIN observations o ON o.observation_id = eo.observation_id"
+            "  WHERE eo.event_id = n.event_id AND o.kind = 'object') AS t_obj"
+            " FROM notifications n"):
+        payload = json.loads(row["payload"] or "{}")
+        if payload.get("quiet"):
+            continue
+        t_alarm = max(row["t_event"] or ANCHOR, row["t_obj"] or ANCHOR)
+        out["notifications"].append([row["kind"], t_alarm - ANCHOR])
     cols = {r[1] for r in conn.execute("PRAGMA table_info(evidence)")}
     path_col = "path" if "path" in cols else ("uri" if "uri" in cols else None)
     hash_col = "sha256" if "sha256" in cols else None
@@ -113,6 +123,11 @@ def run_video(video, work_dir, model, conf=0.4, disable_coreml=False):
                     out["evidence"]["hash_mismatch"] += 1
     conn.close()
     return out
+
+
+def _frame(t):
+    """媒体秒 → 帧号；四舍五入，避免大锚点相减的浮点误差落到前一帧。"""
+    return int(round(t * FPS))
 
 
 def _segments(mask):
@@ -150,12 +165,12 @@ def score_test(raw, mask):
     n = len(mask)
     active = np.zeros(n, dtype=bool)
     for ev in raw["events"]:
-        a = max(0, int(ev["start"] * FPS))
-        b = min(n - 1, int(ev["end"] * FPS))
+        a = max(0, _frame(ev["start"]))
+        b = min(n - 1, _frame(ev["end"]))
         active[a:b + 1] = True
     obj = np.zeros(n)
     for kind, t in raw["observations"]:
-        i = int(t * FPS)
+        i = _frame(t)
         if 0 <= i < n:
             obj[i] += 2.0 if kind == "object" else 1.0
     kernel = np.ones(int(FPS)) / FPS
@@ -176,8 +191,8 @@ def score_test(raw, mask):
                 lat_alarm.append((min(inside) - a) / FPS)
     ev_hit = 0
     for ev in raw["events"]:
-        a = max(0, int(ev["start"] * FPS))
-        b = min(n - 1, int(ev["end"] * FPS))
+        a = max(0, _frame(ev["start"]))
+        b = min(n - 1, _frame(ev["end"]))
         if b >= a and mask[a:b + 1].any():
             ev_hit += 1
     return {"segments": len(segs), "covered": covered,
@@ -216,6 +231,17 @@ def main(argv=None):
         videos = sorted((root / "shanghaitech/training/videos").glob("*.avi"))
     if args.limit:
         videos = videos[:args.limit]
+    if not videos:
+        raise SystemExit("未找到视频：检查 --dataset 路径与目录布局")
+    if not Path(args.model).is_file():
+        raise SystemExit("检测模型不存在：%s（先运行 scripts/fetch_models.py）"
+                         % (args.model,))
+    try:
+        import onnxruntime
+        onnxruntime.InferenceSession(args.model,
+                                     providers=["CPUExecutionProvider"])
+    except Exception as exc:  # noqa: BLE001
+        raise SystemExit("检测模型无法加载：%s" % (exc,))
     work = Path(args.work) / ("%s-%s" % (args.split, "cpu" if args.cpu else "auto"))
     raws = []
     t0 = time.monotonic()
@@ -256,6 +282,9 @@ def main(argv=None):
                "event_frames": 0, "anomaly_frames": 0, "tp_frames": 0}
         lat_e, lat_a = [], []
         for r in raws:
+            # 分析失败的视频不参与评分（单独列在 failed 里），否则会被算成漏检。
+            if r["video"] in summary["failed"]:
+                continue
             mask = np.load(root / "shanghaitech/testing/test_frame_mask"
                            / (r["video"] + ".npy"))
             s = score_test(r, mask)
