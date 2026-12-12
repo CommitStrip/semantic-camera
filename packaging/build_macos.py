@@ -66,9 +66,16 @@ def build_pyinstaller_backend(backend_dest: Path) -> None:
         "--exclude-module", "tests",
         "--exclude-module", "pytest",
         "--exclude-module", "vus",
+        "--paths", str(REPO),
+        "--hidden-import", "psutil",
         "--add-data", f"{REPO / 'scam' / 'ui'}:scam/ui",
-        str(BACKEND_ENTRY),
+        # 检测模型必须进包：向导靠 bundled_model_path() 找 <_MEIPASS>/models。
+        "--add-data", f"{REPO / 'models'}:models",
     ]
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        raise RuntimeError("构建需要 ffmpeg（brew install ffmpeg），将随包放入 _internal/bin")
+    cmd += ["--add-binary", f"{ffmpeg}:bin", str(BACKEND_ENTRY)]
     subprocess.run(cmd, check=True, cwd=str(REPO))
     built_dir = WORK_ROOT / "pyinstaller-dist" / BACKEND_NAME
     if not built_dir.is_dir():
@@ -105,6 +112,9 @@ def assemble_app_bundle(*, shell_only: bool = False) -> Path:
     if not shell_only:
         build_pyinstaller_backend(resources_dir / "backend")
 
+    # 未签名的包 codesign --verify 不通过、Gatekeeper 直接拒绝；先做 ad-hoc 签名。
+    subprocess.run(["codesign", "--force", "--deep", "--sign", "-", str(app_path)],
+                   check=True)
     return app_path
 
 
