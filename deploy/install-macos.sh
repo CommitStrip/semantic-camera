@@ -46,10 +46,17 @@ if ! .venv/bin/python -c "from scam.vus_runtime import ensure_vus_importable; en
   else
     VUS_DIR="$REPO_DIR/.venv/src/vus"
     echo "[macOS] 检出并安装锁定版本上游观察引擎 VUS ($VUS_COMMIT)..."
-    rm -rf "$VUS_DIR"
-    mkdir -p "$(dirname "$VUS_DIR")"
-    git clone https://github.com/CommitStrip/video-understanding-skill.git "$VUS_DIR"
-    git -C "$VUS_DIR" checkout "$VUS_COMMIT"
+    if [[ -d "$VUS_DIR/.git" ]]; then
+      if [[ -n "$(git -C "$VUS_DIR" status --porcelain)" ]]; then
+        echo "[macOS] $VUS_DIR 有未提交改动，请先处理后再安装。" >&2
+        exit 1
+      fi
+      git -C "$VUS_DIR" fetch origin
+    else
+      mkdir -p "$(dirname "$VUS_DIR")"
+      git clone https://github.com/CommitStrip/video-understanding-skill.git "$VUS_DIR"
+    fi
+    git -C "$VUS_DIR" checkout --detach "$VUS_COMMIT"
     .venv/bin/pip install --no-deps -e "$VUS_DIR"
   fi
 fi
