@@ -255,3 +255,48 @@ def test_macos_info_plist_camera_and_loopback_permissions():
     assert data["NSCameraUsageDescription"]
     assert data["NSLocalNetworkUsageDescription"]
     assert data["NSAppTransportSecurity"]["NSAllowsLocalNetworking"] is True
+
+
+def test_rtmdet_auto_providers_fall_back_to_cpu_on_inference_error(monkeypatch):
+    import numpy as np
+    from scam import rtmdet_detector
+
+    class FakeInput:
+        name = "input"
+        shape = [1, 3, 64, 64]
+
+    class FakeSession:
+        def __init__(self, providers):
+            self.providers = providers
+
+        def get_inputs(self):
+            return [FakeInput()]
+
+        def get_providers(self):
+            return self.providers
+
+        def run(self, _names, _feeds):
+            if self.providers[0] == "CoreMLExecutionProvider":
+                raise RuntimeError("CoreML static output shape rank mismatch")
+            return [np.zeros((1, 0, 5), dtype=np.float32)]
+
+    created = []
+
+    def fake_create(model_path, providers=None, options=None):
+        session = FakeSession(providers or ["CoreMLExecutionProvider", "CPUExecutionProvider"])
+        created.append(session.providers)
+        return session
+
+    monkeypatch.setattr(rtmdet_detector, "create_ort_session", fake_create)
+    monkeypatch.setattr(rtmdet_detector, "session_options", lambda: None)
+    frame = np.zeros((32, 32, 3), dtype=np.uint8)
+
+    detector = rtmdet_detector.RTMDet("model.onnx", classes=["person"])
+    assert detector.detect(frame) == []
+    assert created[-1] == ["CPUExecutionProvider"]
+
+    strict = rtmdet_detector.RTMDet(
+        "model.onnx", classes=["person"],
+        providers=["CoreMLExecutionProvider", "CPUExecutionProvider"])
+    with pytest.raises(RuntimeError):
+        strict.detect(frame)
