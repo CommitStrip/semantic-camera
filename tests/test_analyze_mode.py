@@ -11,7 +11,7 @@ import pytest
 
 from scam.event_store import EventStore
 from scam.source import MediaFileSource
-from scam.win11_convergence import (ConvergenceRuntime, analyze_file,
+from scam.nvr_runtime import (ConvergenceRuntime, analyze_file,
                                     analyze_run_identity,
                                     resolve_media_anchor)
 
@@ -179,7 +179,7 @@ def test_identity_changes_with_file_content(tmp_path):
 
 
 def test_unknown_template_camera_rejected(tmp_path):
-    from scam.win11_convergence import ConvergenceStartupError
+    from scam.nvr_runtime import ConvergenceStartupError
     video = tmp_path / "v.avi"
     video.write_bytes(b"x")
     with pytest.raises(ConvergenceStartupError):

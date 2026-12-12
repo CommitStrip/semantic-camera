@@ -109,11 +109,11 @@ def test_value_function_includes_priority():
 
 def test_runtime_passes_priority_to_submit(tmp_path):
     """生产路径必须真的把优先级传下去，而不是只在测试里存在。"""
-    from scam.win11_convergence import build_runtime
+    from scam.nvr_runtime import build_runtime
 
     db = tmp_path / "events.db"
     captured = []
-    video = "C:/Users/Mr.X/AppData/Local/Temp/scam-ucfev-w99dhnh9/abuse_up.mp4"
+    video = "/tmp/scam-ucfev-w99dhnh9/abuse_up.mp4"
     import os
     if not os.path.isfile(video):
         pytest.skip("测试视频不可用")

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import scam.win11_convergence as conv
+import scam.nvr_runtime as conv
 
 
 def _venue(l2):
@@ -34,7 +34,7 @@ def test_enabled_without_backend_or_paths_uses_default_relsgg():
     """
     runner = conv._build_l2_runner(_venue({"enabled": True}))
     assert callable(runner)
-    assert getattr(runner, "backend_kind", None) == "unlimited-svg"
+    assert getattr(runner, "backend_kind", None) == "relsgg"
 
 
 def test_explicit_legacy_paths_still_win(tmp_path):

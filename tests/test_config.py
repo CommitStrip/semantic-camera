@@ -29,9 +29,11 @@ def test_valid_venue_passes():
     assert validate_venue(valid_venue()) == []
 
 
-def test_empty_cameras_fails():
-    errs = validate_venue({"cameras": []})
-    assert any("cameras" in e for e in errs)
+def test_empty_cameras_is_valid_first_run_state():
+    """首启空态（cameras: []）合法（质量门 2026-12-08）：桌面空状态时代
+    可零配置启动，用户在桌面添加相机；原「空数组报错」把真实用户挡死
+    在首启（Windows 版同款教训），已按授权变更合同。"""
+    assert validate_venue({"cameras": []}) == []
 
 
 @pytest.mark.parametrize("mutate,fragment", [

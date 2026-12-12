@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from scam.p3_fusion import build_l3_branch
 from scam.p3_fusion_runner import make_l4_fuser
-from scam.win11_l3_contract import L3BranchKind, L3WindowIdentity
-from scam.win11_l4 import L4Stage
+from scam.l3_contract import L3BranchKind, L3WindowIdentity
+from scam.l4_stage import L4Stage
 
 EVENT = {"event_id": "e1", "camera_id": "cam1", "run_id": "run1"}
 

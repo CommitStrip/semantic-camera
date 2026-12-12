@@ -9,9 +9,8 @@
 
 修复：分别求当天零点与次日零点，返回 [当天零点, 次日零点)。
 
-时区注入说明：Windows 的 C 运行时只读 time.timezone 偏移，不加载 TZ 指定的
-时区规则文件（实测 TZ=America/New_York 时 time.tzname 不变、localtime 只偏
-7 小时），因此**不能靠改 TZ 环境变量测 DST**。这里通过 `tz=` 参数注入
+时区注入说明：部分平台 C 运行时只读 time.timezone 偏移、不加载 TZ 指定的
+时区规则文件，因此**不能靠改 TZ 环境变量测 DST**。这里通过 `tz=` 参数注入
 ZoneInfo，在任意机器上可重复。
 """
 

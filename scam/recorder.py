@@ -55,53 +55,6 @@ def valid_day_segments(root):
     return hits
 
 
-def device_name_for_index(index):
-    """把 OpenCV 的摄像头索引（"0"）换成 dshow 能接受的人读设备名。
-
-    配置里存的是索引，因为 OpenCV 用索引打开设备；但 ffmpeg 的 dshow
-    输入要名字（"Integrated Camera"）。两者之间只能按枚举顺序对应：
-    用 ffmpeg 自带的设备枚举列出全部视频设备，取第 N 个。
-
-    枚举失败返回 None（没装 ffmpeg、设备名为空等），由调用方如实报错，
-    不在这里编造一个名字让 ffmpeg 去猜。
-    """
-    text = str(index or "").strip()
-    if not text.isdigit():
-        return None
-    position = int(text)
-    from .platform import find_ffmpeg
-    ffmpeg = find_ffmpeg()
-    if not ffmpeg:
-        return None
-    try:
-        proc = subprocess.run(
-            [ffmpeg, "-hide_banner", "-list_devices", "true",
-             "-f", "dshow", "-i", "dummy"],
-            capture_output=True, timeout=15)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    # 设备清单打在 stderr，形如：
-    #   [dshow @ ...] DirectShow video devices (some may be both video and audio)
-    #   [dshow @ ...]  "Integrated Camera"
-    names = []
-    for line in proc.stderr.decode("utf-8", "replace").splitlines():
-        # 实测 ffmpeg 9.x 的设备行形如：
-        #   [in#0 @ ...] "Integrated Camera" (video)
-        #   [in#0 @ ...]   Alternative name "@device_pnp_..."
-        # 只认带 (video) 标注的行，并跳过 Alternative name——那是同一设备
-        # 的第二个写法，当成新设备会让索引整体错位。
-        if "Alternative name" in line:
-            continue
-        if "(video)" not in line:
-            continue
-        quoted = re.findall(r'"([^"]+)"', line)
-        if quoted:
-            names.append(quoted[0])
-    if position < len(names):
-        return names[position]
-    return None
-
-
 class SegmentRecorder:
     """每相机一个 ffmpeg 子进程，流拷贝分段录像（10 分钟/段）。
 
@@ -110,12 +63,9 @@ class SegmentRecorder:
 
     def __init__(self, camera_id, rtsp_url, storage_root="storage/cameras",
                  segment_seconds=600, retention_days=7, cap_gb=None,
-                 fragmented=False, source_kind="rtsp"):
+                 fragmented=False):
         self.camera_id = camera_id
         self.rtsp_url = rtsp_url
-        #: 来源形态：rtsp（网络流）/ file（本机视频文件）/ camera（本机摄像头设备）。
-        #: 三者的 ffmpeg 输入写法不同，见 ffmpeg_args。
-        self.source_kind = str(source_kind or "rtsp")
         self.storage_root = os.path.join(storage_root, camera_id)
         self.segment_seconds = segment_seconds
         self.retention_days = retention_days
@@ -154,55 +104,8 @@ class SegmentRecorder:
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL)
 
-    def _device_args(self, ffmpeg, out_pattern):
-        """本机摄像头的 ffmpeg 参数。
-
-        与网络流有两点本质不同，不能照搬：
-        1. 输入是 dshow 设备，要给 -f dshow -i video=<名字>，名字是人读串，
-           不是 OpenCV 的数字索引；
-        2. 设备吐原始帧，**没有可拷贝的压缩流**，-c copy 会直接失败，
-           必须显式编码成 H.264 才能落成能回放的 mp4。
-        """
-        name = device_name_for_index(self.rtsp_url)
-        if not name:
-            raise RuntimeError(
-                "camera_device_not_found: 找不到可用的摄像头设备（索引 %s）"
-                % (self.rtsp_url,))
-        # 本机摄像头是独占设备：值守自己已经用 OpenCV 打开它了，ffmpeg 再开
-        # 会得到 I/O error，且不会写出任何文件——比报错更难查。
-        # 与其让它静默产出零字节，不如在这里明确拒绝，并把原因写清楚。
-        # TODO(下个版本)：改成由值守把已读到的帧通过管道喂给 ffmpeg，
-        # 这样既不必二次开设备，也就能真正录下本机摄像头。
-        raise RuntimeError(
-            "camera_device_busy: 本机摄像头正被值守占用，ffmpeg 无法同时打开；"
-            "该来源的录像暂不可用，请改用网络摄像头，或等待后续版本支持")
-        args = [ffmpeg,
-                "-loglevel", "error",
-                "-f", "dshow",
-                "-rtbufsize", "64M",          # 设备缓冲，避免瞬时慢导致断流
-                # 摄像头吐 MJPEG，ffprobe 阶段拿不到完整参数时会直接判失败。
-                # 默认 analyzeduration=0、probesize=5MB 对设备流太短，实测报
-                # "Could not find codec parameters"。放宽这两个值即可正常开流。
-                "-analyzeduration", "10000000",
-                "-probesize", "10000000",
-                "-i", "video=" + name,
-                "-c:v", "libx264",
-                "-preset", "veryfast",
-                "-pix_fmt", "yuv420p",        # 保证常见播放器能解
-                "-f", "segment",
-                "-segment_time", str(self.segment_seconds),
-                "-reset_timestamps", "1",
-                "-strftime", "1"]
-        if self.fragmented:
-            args += ["-segment_format_options",
-                     "movflags=+frag_keyframe+empty_moov+default_base_moof"]
-        args.append(out_pattern)
-        return args
-
     def ffmpeg_args(self, ffmpeg, out_pattern):
         """分段录制的 ffmpeg 参数；单独抽出来便于核对与测试。"""
-        if self.source_kind == "camera":
-            return self._device_args(ffmpeg, out_pattern)
         args = [ffmpeg,
                 "-loglevel", "error",
                 *(["-rtsp_transport", "tcp", "-timeout", "10000000"]
@@ -450,6 +353,25 @@ class RecordingManager:
                 items.append({"camera": camera_id, "recording": False,
                               "error": error})
         return items
+
+    def disable(self, camera_id):
+        """单相机停用录像（相机热移除用）：停进程并摘除该相机登记。
+
+        与 stop_all 相反，只动该相机，其它相机录像进程不受影响；id 不
+        存在时返回 False（幂等）。策略与错误账一并摘除，不留指向已移除
+        相机的条目。
+        """
+        camera_id = _safe_part(camera_id)
+        recorder = self._recorders.pop(camera_id, None)
+        if recorder is None:
+            return False
+        self._policies.pop(camera_id, None)
+        self._errors.pop(camera_id, None)
+        try:
+            recorder.stop()
+        except Exception:
+            pass
+        return True
 
     def maintain(self, now=None):
         """维持录像进程、跨日轮转并执行容量双闸；故障只降级单相机。"""

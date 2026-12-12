@@ -1,7 +1,7 @@
 """推理子进程隔离回归：请求/结果绑定、有界队列、崩溃与重启语义。
 
 背景：当前本地重模型（InternVL）在**主服务进程内的专属线程**里加载与推理
-（win11_l3_backend 的 ThreadPoolExecutor(max_workers=1)）。模型卡死或崩溃会
+（l3_backend 的 ThreadPoolExecutor(max_workers=1)）。模型卡死或崩溃会
 拖住主服务，且无法强杀。本轮把它移到独立子进程。
 
 本文件先锁定**必须成立的行为**（实现前应红），再驱动实现
@@ -36,11 +36,11 @@ def test_module_exposes_required_surface():
         assert hasattr(m, name), name
 
 
-def test_spawn_uses_windows_spawn_and_has_main_guard():
-    """必须用 spawn 启动（Windows 兼容）且入口有 __main__ 保护。"""
+def test_spawn_uses_spawn_start_method_and_has_main_guard():
+    """必须用 spawn 启动（跨平台兼容）且入口有 __main__ 保护。"""
     m = _mod()
     src = open(m.__file__, encoding="utf-8").read()
-    assert "spawn" in src, "Windows 下必须用 spawn 上下文"
+    assert "spawn" in src, "多进程必须显式使用 spawn 上下文"
     assert 'if __name__ == "__main__"' in src, "必须有入口保护防递归启动"
 
 

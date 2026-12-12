@@ -130,7 +130,7 @@ class _Recorder:
 
 
 def test_maintenance_cascades_segment_deletion_to_events(tmp_path):
-    from scam.win11_convergence import ConvergenceRuntime
+    from scam.nvr_runtime import ConvergenceRuntime
     now = time.time()
     old_epoch = now - 30 * 86400
     segment = _write_segment(tmp_path / "rec", "cam1", old_epoch)
@@ -160,7 +160,7 @@ def test_maintenance_cascades_segment_deletion_to_events(tmp_path):
 
 
 def test_maintenance_prunes_events_past_retention(tmp_path):
-    from scam.win11_convergence import ConvergenceRuntime
+    from scam.nvr_runtime import ConvergenceRuntime
     now = time.time()
     db = tmp_path / "events-v3.db"
     with EventStore(db) as store:
@@ -186,7 +186,7 @@ def test_maintenance_prunes_events_past_retention(tmp_path):
 
 def test_maintenance_prunes_unrecorded_camera_by_event_retention(tmp_path):
     """没开录像的相机按事件保留天数清理已闭合事件；开放事件不动。"""
-    from scam.win11_convergence import ConvergenceRuntime
+    from scam.nvr_runtime import ConvergenceRuntime
     now = time.time()
     db = tmp_path / "events-v3.db"
     with EventStore(db) as store:
@@ -215,7 +215,7 @@ def test_maintenance_prunes_unrecorded_camera_by_event_retention(tmp_path):
 
 def test_recorded_camera_ignores_event_retention(tmp_path):
     """开了录像的相机只按录像保留口径清理，事件保留天数不再重复生效。"""
-    from scam.win11_convergence import ConvergenceRuntime
+    from scam.nvr_runtime import ConvergenceRuntime
     now = time.time()
     db = tmp_path / "events-v3.db"
     with EventStore(db) as store:
@@ -235,7 +235,7 @@ def test_recorded_camera_ignores_event_retention(tmp_path):
 
 
 def test_event_retention_resolution_order():
-    from scam.win11_convergence import (DEFAULT_EVENT_RETENTION_DAYS,
+    from scam.nvr_runtime import (DEFAULT_EVENT_RETENTION_DAYS,
                                         _event_retention)
     cameras = [{"id": "a", "event_retention_days": 3}, {"id": "b"}]
     assert _event_retention({}, cameras) == {

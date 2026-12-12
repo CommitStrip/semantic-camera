@@ -90,7 +90,7 @@ def test_estimate_never_mixed_into_measured():
 # ---- 四、后端把 usage 透出 -------------------------------------------------
 
 def test_backend_last_usage_available():
-    from scam.win11_l3_backend import LocalTransformersL3Backend
+    from scam.l3_backend import LocalTransformersL3Backend
     # 后端必须提供 last_usage() 供探针/记录读取
     assert hasattr(LocalTransformersL3Backend, "last_usage")
 

@@ -47,7 +47,7 @@ function detectorNote(row) {
     'data-testid': 'device-detector-note',
     'data-detector-issue': row.detector_issue || '',
     style: { marginTop: '4px', fontSize: '12px', lineHeight: '1.45',
-      color: unavailable ? 'var(--danger)' : 'var(--muted)' },
+      color: 'var(--danger)' },
   }, [
     h('span', { style: { fontWeight: '600' },
       text: unavailable ? t('state.camera.detectorUnavailable')
@@ -192,11 +192,8 @@ async function reloadRows() {
 async function applyUpdate(body) {
   try {
     const result = await api.postJson('/api/ui/cameras/update', body);
-    if (result && result.restart_required === true) {
-      toast(t('settings.restartRequired'));
-    } else {
-      toast(t('settings.appliedLive'));
-    }
+    toast(result && result.restart_required
+      ? t('settings.restartRequired') : t('devices.detailSaved'));
     await loadRows();
     paint();
     return true;
@@ -207,15 +204,6 @@ async function applyUpdate(body) {
   }
 }
 
-const ZONE_FILLS = [
-  'rgba(16,185,129,.34)',
-  'rgba(245,158,11,.34)',
-  'rgba(168,85,247,.34)',
-  'rgba(6,182,212,.34)',
-  'rgba(244,63,94,.34)',
-];
-const ZONE_DOTS = ['#10B981', '#F59E0B', '#A855F7', '#06B6D4', '#F43F5E'];
-
 function zoneEditor(cameraId) {
   return async () => {
     let config = null;
@@ -224,231 +212,41 @@ function zoneEditor(cameraId) {
       toast(t('error.unreadable'), { tone: 'warn' });
       return;
     }
-    const row = rows.find((item) => item.id === cameraId) || {};
     const grid = config.grid || { rows: 18, cols: 22 };
-    const cols = Math.max(1, Number(grid.cols) || 22);
-    const gridRows = Math.max(1, Number(grid.rows) || 18);
-    const limit = Math.min(gridRows * cols, 24 * 40);
     const zones = Array.isArray(config.zones) ? config.zones.slice() : [];
     let selected = new Set();
-    let mode = 'rect';
-    let dragState = null;
-    let suppressClick = false;
-    let closed = false;
-
     const nameInput = h('input', {
-      type: 'text', placeholder: t('devices.zoneNamePlaceholder'),
+      type: 'text', placeholder: t('settings.factTextPlaceholder'),
       'data-testid': 'zone-name',
       style: { width: '100%' },
     });
-
-    const countLabel = h('span.faint', {
-      'data-testid': 'zone-selected-count',
-      style: { fontSize: '12px', marginLeft: 'auto' },
-      text: t('devices.zoneSelectedCount', { n: 0 }),
-    });
-
-    const stage = h('div.zone-stage');
-    const emptyMsg = h('div.zone-stage-empty', {
-      text: t('devices.zoneNoFrame'),
-    });
-    const streamSrc = row.stream_url
-      || `/api/stream/video/${encodeURIComponent(cameraId)}?w=960&fps=8`;
-    const frameFallback = () => row.frame_url
-      || `/api/frame/${encodeURIComponent(cameraId)}?w=960&t=${Date.now()}`;
-
-    const stageImg = h('img.zone-stage-img', {
-      alt: '',
-      draggable: 'false',
-      'data-testid': 'zone-stage-img',
-    });
-    let triedFallback = false;
-    stageImg.onload = () => {
-      if (closed) return;
-      emptyMsg.hidden = true;
-      if (stageImg.naturalWidth > 0 && stageImg.naturalHeight > 0) {
-        stage.style.aspectRatio = `${stageImg.naturalWidth} / ${stageImg.naturalHeight}`;
-      }
-    };
-    stageImg.onerror = () => {
-      if (closed) return;
-      if (!triedFallback) {
-        triedFallback = true;
-        stageImg.src = frameFallback();
-        return;
-      }
-      stageImg.hidden = true;
-      emptyMsg.hidden = false;
-    };
-    stageImg.src = streamSrc;
-
-    const cellsHost = h('div.zone-grid', {
+    const cellsHost = h('div', {
       'data-testid': 'zone-grid',
-      style: {
-        gridTemplateColumns: `repeat(${cols}, 1fr)`,
-        gridTemplateRows: `repeat(${gridRows}, 1fr)`,
-      },
+      style: { display: 'grid',
+        gridTemplateColumns: `repeat(${grid.cols}, 1fr)`,
+        gap: '2px', marginTop: '10px' },
     });
-
-    const cellNodes = [];
-    for (let index = 0; index < limit; index += 1) {
-      const cell = h('button.zone-cell', {
-        type: 'button',
-        'aria-label': t('devices.zoneCell', { n: index }),
-        onclick: () => {
-          if (suppressClick) return;
-          if (selected.has(index)) selected.delete(index);
-          else selected.add(index);
-          paintCells();
-        },
-      });
-      cellNodes.push(cell);
-      cellsHost.appendChild(cell);
-    }
-
-    const previewSet = () => {
-      const set = new Set();
-      if (!dragState || dragState.mode !== 'rect') return set;
-      const r0 = Math.min(dragState.anchorR, dragState.curR);
-      const r1 = Math.max(dragState.anchorR, dragState.curR);
-      const c0 = Math.min(dragState.anchorC, dragState.curC);
-      const c1 = Math.max(dragState.anchorC, dragState.curC);
-      for (let r = r0; r <= r1; r += 1) {
-        for (let c = c0; c <= c1; c += 1) {
-          const idx = r * cols + c;
-          if (idx >= 0 && idx < limit) set.add(idx);
-        }
-      }
-      return set;
-    };
-
     const paintCells = () => {
-      const savedMap = new Map();
-      zones.forEach((zone, zIdx) => {
-        const fill = ZONE_FILLS[zIdx % ZONE_FILLS.length];
-        for (const cIdx of (zone.cells || [])) savedMap.set(cIdx, fill);
-      });
-      const preview = previewSet();
+      cellsHost.replaceChildren();
+      const limit = Math.min(grid.rows * grid.cols, 24 * 40);
       for (let index = 0; index < limit; index += 1) {
-        const node = cellNodes[index];
-        const isSel = selected.has(index);
-        const isPrev = preview.has(index);
-        node.classList.toggle('sel', isSel);
-        node.classList.toggle('preview', !isSel && isPrev);
-        if (isSel || isPrev) node.style.background = '';
-        else node.style.background = savedMap.get(index) || '';
+        const cell = h('button', {
+          type: 'button',
+          'aria-label': t('devices.zoneCell', { n: index }),
+          style: { aspectRatio: '1', borderRadius: '2px',
+            background: selected.has(index)
+              ? 'var(--accent)' : 'var(--surface-3)',
+            border: '0', padding: '0', minWidth: '10px' },
+          onclick: () => {
+            if (selected.has(index)) selected.delete(index);
+            else selected.add(index);
+            paintCells();
+          },
+        });
+        cellsHost.appendChild(cell);
       }
-      countLabel.textContent = t('devices.zoneSelectedCount', { n: selected.size });
     };
-
-    const cellAtPointer = (event) => {
-      const rect = cellsHost.getBoundingClientRect();
-      if (!rect.width || !rect.height) return null;
-      const rx = Math.max(0, Math.min(0.999999, (event.clientX - rect.left) / rect.width));
-      const ry = Math.max(0, Math.min(0.999999, (event.clientY - rect.top) / rect.height));
-      const c = Math.floor(rx * cols);
-      const r = Math.floor(ry * gridRows);
-      const idx = r * cols + c;
-      return idx >= 0 && idx < limit ? { r, c, idx } : null;
-    };
-
-    const finishDrag = () => {
-      if (!dragState) return;
-      if (dragState.mode === 'rect') {
-        const isSingle = !dragState.moved
-          && dragState.anchorR === dragState.curR
-          && dragState.anchorC === dragState.curC;
-        if (isSingle) {
-          const idx = dragState.anchorR * cols + dragState.anchorC;
-          if (selected.has(idx)) selected.delete(idx);
-          else selected.add(idx);
-        } else {
-          for (const idx of previewSet()) selected.add(idx);
-        }
-      }
-      dragState = null;
-      suppressClick = true;
-      setTimeout(() => { suppressClick = false; }, 0);
-      paintCells();
-    };
-
-    cellsHost.addEventListener('pointerdown', (event) => {
-      if (event.button !== 0 && event.button !== undefined) return;
-      const hit = cellAtPointer(event);
-      if (!hit) return;
-      event.preventDefault();
-      if (cellsHost.setPointerCapture) {
-        try { cellsHost.setPointerCapture(event.pointerId); } catch (e) { /* 忽略 */ }
-      }
-      if (mode === 'rect') {
-        dragState = {
-          mode: 'rect', anchorR: hit.r, anchorC: hit.c,
-          curR: hit.r, curC: hit.c, moved: false,
-        };
-      } else {
-        const fill = mode === 'erase' ? false : !selected.has(hit.idx);
-        if (fill) selected.add(hit.idx);
-        else selected.delete(hit.idx);
-        dragState = {
-          mode: fill ? 'add' : 'remove', lastIdx: hit.idx, moved: false,
-        };
-      }
-      paintCells();
-    });
-
-    cellsHost.addEventListener('pointermove', (event) => {
-      if (!dragState) return;
-      const hit = cellAtPointer(event);
-      if (!hit) return;
-      if (dragState.mode === 'rect') {
-        if (hit.r === dragState.curR && hit.c === dragState.curC) return;
-        dragState.curR = hit.r;
-        dragState.curC = hit.c;
-        dragState.moved = true;
-        paintCells();
-        return;
-      }
-      if (hit.idx === dragState.lastIdx) return;
-      dragState.lastIdx = hit.idx;
-      dragState.moved = true;
-      if (dragState.mode === 'add') selected.add(hit.idx);
-      else selected.delete(hit.idx);
-      paintCells();
-    });
-
-    cellsHost.addEventListener('pointerup', finishDrag);
-    cellsHost.addEventListener('pointercancel', finishDrag);
-
-    stage.appendChild(stageImg);
-    stage.appendChild(emptyMsg);
-    stage.appendChild(cellsHost);
-
-    const modeChips = [];
-    const toolbar = h('div.zone-toolbar');
-    const paintToolbar = () => {
-      modeChips.forEach(([m, btn]) => btn.classList.toggle('on', mode === m));
-    };
-    for (const [m, key] of [
-      ['rect', 'zoneModeRect'],
-      ['brush', 'zoneModeBrush'],
-      ['erase', 'zoneModeErase'],
-    ]) {
-      const btn = h('button.chip', {
-        type: 'button',
-        class: mode === m ? 'on' : null,
-        'data-testid': `zone-mode-${m}`,
-        onclick: () => { mode = m; paintToolbar(); },
-      }, t(`devices.${key}`));
-      modeChips.push([m, btn]);
-      toolbar.appendChild(btn);
-    }
-    toolbar.appendChild(h('button.btn.sm', {
-      type: 'button',
-      'data-testid': 'zone-clear',
-      onclick: () => { selected = new Set(); paintCells(); },
-    }, t('devices.zoneClear')));
-    toolbar.appendChild(countLabel);
-
+    paintCells();
     const list = h('div.rules-list');
     const paintList = () => {
       list.replaceChildren();
@@ -458,9 +256,6 @@ function zoneEditor(cameraId) {
       }
       zones.forEach((zone, index) => {
         list.appendChild(h('div.rule-row', null,
-          h('span.zone-swatch', {
-            style: { background: ZONE_DOTS[index % ZONE_DOTS.length] },
-          }),
           h('div.txt', null,
             h('div.t', { text: zone.name || zone.id || '—' }),
             h('div.m', { text: t('devices.zoneCells', {
@@ -471,79 +266,50 @@ function zoneEditor(cameraId) {
             onclick: () => {
               zones.splice(index, 1);
               paintList();
-              paintCells();
             },
           }, icon('x', 'sm'))));
       });
     };
-
-    paintCells();
     paintList();
-
-    const commitCurrentSelection = ({ warnIfEmpty = false } = {}) => {
-      if (!selected.size) {
-        if (warnIfEmpty) toast(t('devices.zoneNeedSelection'), { tone: 'warn' });
-        return false;
-      }
-      const name = nameInput.value.trim()
-        || t('devices.zoneDefaultName', { n: zones.length + 1 });
-      zones.push({
-        id: `zone-${Date.now()}-${zones.length + 1}`,
-        name,
-        cells: Array.from(selected).sort((a, b) => a - b),
-        rules: [],
-      });
-      selected = new Set();
-      nameInput.value = '';
-      paintCells();
-      paintList();
-      return true;
-    };
-
     const dialog = openDialog({
       title: t('devices.detailZones'),
-      onClose: () => {
-        closed = true;
-        stageImg.onload = null;
-        stageImg.onerror = null;
-        stageImg.removeAttribute('src');
+      body: h('div', {
+        style: { display: 'flex', flexDirection: 'column', gap: '10px' },
       },
-      body: h('div.zone-editor', null,
-        h('div.hint', null, icon('info', 'sm'), h('span', {
-          text: t('devices.zoneOverlayHint'),
-        })),
-        toolbar,
-        stage,
-        h('div', null,
-          h('span.label', { text: t('devices.zoneNameLabel') }),
-          h('div.row', null,
-            h('div.input', { style: { flex: '1' } }, nameInput),
-            h('button.btn.sm', {
-              type: 'button', 'data-testid': 'zone-add',
-              onclick: () => {
-                if (!selected.size) {
-                  toast(t('devices.zoneNeedSelection'), { tone: 'warn' });
-                  return;
-                }
-                if (!nameInput.value.trim()) {
-                  toast(t('devicesAdd.needName'), { tone: 'warn' });
-                  return;
-                }
-                commitCurrentSelection();
-              },
-            }, t('devices.zoneAdd')))),
-        list),
+      h('div.hint', null, icon('info', 'sm'), h('span', {
+        text: t('devices.detailZonesHint'),
+      })),
+      list,
+      h('span.label', { text: t('settings.rulesTitle') }),
+      h('div.row', null, nameInput,
+        h('button.btn.sm', {
+          type: 'button', 'data-testid': 'zone-add',
+          onclick: () => {
+            const name = nameInput.value.trim();
+            if (!name || !selected.size) {
+              toast(t('devicesAdd.needName'), { tone: 'warn' });
+              return;
+            }
+            zones.push({ id: `zone-${Date.now()}`, name,
+              cells: Array.from(selected).sort((a, b) => a - b),
+              rules: [] });
+            selected = new Set();
+            nameInput.value = '';
+            paintCells();
+            paintList();
+          },
+        }, t('settings.ruleAdd'))),
+      cellsHost),
       footer: h('div.row', { style: { marginLeft: 'auto' } },
         h('button.btn', { type: 'button', onclick: () => dialog.close() },
           t('common.cancel')),
         h('button.btn.primary', {
           type: 'button', 'data-testid': 'zone-save',
           onclick: async () => {
-            if (selected.size > 0) commitCurrentSelection();
             try {
               await api.saveZones({ camera: cameraId, zones });
               dialog.close();
-              toast(t('devices.zoneSaved'));
+              toast(t('settings.restartRequired'));
             } catch (error) {
               toast(t('devicesAdd.saveFail'), { tone: 'danger' });
             }
@@ -590,25 +356,6 @@ function deviceDetail(cameraId) {
   });
   body.appendChild(h('div.field-row', null,
     h('span.label', { text: t('devices.detailEnable') }), enabledSwitch));
-  const initialDet = row.detector_enabled === true;
-  const detectorSwitch = h('button.switch', {
-    type: 'button',
-    class: initialDet ? 'on' : null,
-    role: 'switch',
-    'aria-checked': initialDet ? 'true' : 'false',
-    'aria-label': t('devices.detectorHybridLabel'),
-    'data-testid': 'device-detector-toggle',
-    onclick: () => {
-      const next = !detectorSwitch.classList.contains('on');
-      detectorSwitch.classList.toggle('on', next);
-      detectorSwitch.setAttribute('aria-checked', next ? 'true' : 'false');
-    },
-  });
-  body.appendChild(h('div', null,
-    h('div.field-row', null,
-      h('span.label', { text: t('devices.detectorHybridLabel') }), detectorSwitch),
-    h('div.faint', { style: { fontSize: '12px', marginTop: '4px' },
-      text: t('devices.detectorHybridHint') })));
   body.appendChild(h('button.btn.sm', {
     type: 'button', 'data-testid': 'device-zones',
     onclick: zoneEditor(cameraId),
@@ -641,14 +388,11 @@ function deviceDetail(cameraId) {
       h('button.btn.primary', {
         type: 'button', 'data-testid': 'device-save',
         onclick: async () => {
-          const patch = {
+          const ok = await applyUpdate({
             id: cameraId,
             name: nameInput.value.trim() || cameraId,
             enabled: enabledSwitch.classList.contains('on'),
-          };
-          const detNext = detectorSwitch.classList.contains('on');
-          if (detNext !== initialDet) patch.detector_enabled = detNext;
-          const ok = await applyUpdate(patch);
+          });
           if (ok) dialog.close();
         },
       }, t('common.save'))),

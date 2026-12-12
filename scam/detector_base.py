@@ -50,13 +50,6 @@ PORTABLE_CLASSES = (
 #: 监控场景的推荐默认：行动主体 + 可携带物。
 DEFAULT_SURVEILLANCE_CLASSES = ACTION_SUBJECT_CLASSES + PORTABLE_CLASSES
 
-#: 出厂**窄**默认：只检测人物。
-#:
-#: 与上面的宽类别并存，不替换它：旧共享入口 scam.nvr 仍按宽
-#: 类别跑（车、动物经过也要留下记录），Win11 收敛链改用这一组，让新装机
-#: 默认只出人物事件；要车/动物时按相机在配置里加类别即可。
-DEFAULT_PERSON_CLASSES = ("person",)
-
 #: onnxruntime 默认按逻辑核数开 intra-op 线程。对 320×320 / 640×640 这类输入，
 #: 线程调度开销会吃掉并行收益；限到 2 线程后墙钟更快、CPU 占用降到 1/9。
 #: 需要调优的宿主直接改这个常量即可（有界小值是刻意的，不是保守）。

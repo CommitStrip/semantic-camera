@@ -6,7 +6,7 @@
 
 本文件跑真实生产入口 main()，只替换外部依赖（摄像头/模型/阻塞循环），
 **不替换**待验证的三段：
-  1. 开关解析   —— win11_convergence._cache_reuse_switch
+  1. 开关解析   —— nvr_runtime._cache_reuse_switch
   2. 缓存构造   —— HabituationCache(event_db=...)
   3. 传给 worker —— build_runtime(habituation=...)
 
@@ -80,7 +80,7 @@ def captured(monkeypatch):
     只替换「运行时的其余装配」，`habituation=` 这个 kwargs 由产品入口决定并原样传进来，
     所以 captured["habituation"] 就是生产入口真实的装配结果。
     """
-    from scam import win11_convergence as convergence
+    from scam import nvr_runtime as convergence
 
     record = {}
     holder = {}
@@ -107,7 +107,7 @@ def _write_venue(tmp_path, extra):
         media.write_bytes(b"\x00" * 4096)
     venue = {
         "version": "0.4",
-        "venue": "win11-workstation",
+        "venue": "workstation",
         "cameras": [{
             "id": "c1", "name": "装配验证", "enabled": True,
             "source": str(media), "source_kind": "file",
@@ -125,7 +125,7 @@ def _write_venue(tmp_path, extra):
 
 def _run_main(captured, config_path, db_path):
     """跑真实 main()（绕过单实例锁），返回退出码。"""
-    from scam import win11_convergence as convergence
+    from scam import nvr_runtime as convergence
     stop = threading.Event()
     stop.set()          # 立刻置位：主循环尽快退出，不真的常驻
     buffer = io.StringIO()
@@ -298,7 +298,7 @@ def test_switch_resolution_is_what_controls_assembly(tmp_path, captured,
     这个用例不是测产品，而是**证明上面的断言真的依赖开关解析**：
     如果生产入口忽略开关，这里的结果就与期望不符。
     """
-    from scam import win11_convergence as convergence
+    from scam import nvr_runtime as convergence
     from scam.p4_habituation import HabituationCache
     monkeypatch.setattr(convergence, "_cache_reuse_switch",
                         lambda l3, venue: True)
@@ -311,7 +311,7 @@ def test_switch_resolution_is_what_controls_assembly(tmp_path, captured,
 def test_switch_forced_false_disables_all_assembly(tmp_path, captured,
                                                     monkeypatch):
     """反向：把开关恒定为 False，旧配置「无开关」也必须变成不装配。"""
-    from scam import win11_convergence as convergence
+    from scam import nvr_runtime as convergence
     monkeypatch.setattr(convergence, "_cache_reuse_switch",
                         lambda l3, venue: False)
     config_path, _media = _write_venue(tmp_path, dict(OLD_BASE))

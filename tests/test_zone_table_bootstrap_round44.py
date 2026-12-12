@@ -1,6 +1,6 @@
 """第 44 轮：事件库必须自带 zones 表，工作台才能保存区域。
 
-缺陷：Win11 运行时用 EventStore 初始化事件库，其 _DDL 当时没有 zones 表；
+缺陷：运行时用 EventStore 初始化事件库，其 _DDL 当时没有 zones 表；
 而工作台 save_zones() 直接 INSERT 进去 -> OperationalError: no such table。
 区域专项测试用 db.init_schema() 建库（会建 zones），因此长期掩盖了它。
 """

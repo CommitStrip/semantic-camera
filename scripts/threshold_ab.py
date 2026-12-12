@@ -57,7 +57,7 @@ def _counts(db_path):
 def run(threshold, video, *, model_path, work_dir, seconds=90.0,
         shared_provider=None, evidence_path=None):
     _ensure_path()
-    from scam.win11_convergence import build_runtime
+    from scam.nvr_runtime import build_runtime
 
     work = Path(work_dir) / ("conf_%.2f" % threshold)
     work.mkdir(parents=True, exist_ok=True)
@@ -144,7 +144,7 @@ def main(argv=None):
     shared = None
     _ensure_path()
     try:
-        from scam.win11_l3_backend import LocalTransformersL3Backend
+        from scam.l3_backend import LocalTransformersL3Backend
         shared = LocalTransformersL3Backend(
             model_path=str(args.model), timeout_s=240.0,
             infer_timeout_s=180.0, load_timeout_s=180.0)

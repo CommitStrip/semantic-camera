@@ -95,22 +95,6 @@ class FallbackVisionBackend:
         # 熔断打开中：直接走备用通道。
         return self._try_secondary(args, None)
 
-    def judge_text(self, prompt):
-        """纯文本复核：主通道优先，失败再试备用通道；都不支持返回 None。"""
-        order = ((self.secondary,) if self.circuit_open
-                 else (self.primary, self.secondary))
-        for backend in order:
-            fn = getattr(backend, "judge_text", None)
-            if not callable(fn):
-                continue
-            try:
-                text = fn(prompt)
-            except Exception:  # noqa: BLE001
-                text = None
-            if text:
-                return text
-        return None
-
     def _try_secondary(self, args, primary_result):
         result = self._call(self.secondary, args)
         if self._succeeded(result):

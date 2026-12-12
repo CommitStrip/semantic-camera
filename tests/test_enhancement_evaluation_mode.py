@@ -36,7 +36,7 @@ def _venue(**enhancement):
 
 def test_no_enhancement_when_disabled():
     """显式关闭仍生效；未写 enabled 时新配置默认装配（第 19 轮）。"""
-    from scam.win11_convergence import _build_enhancement
+    from scam.nvr_runtime import _build_enhancement
     assert _build_enhancement(_venue(enabled=False)) is None
     assert _build_enhancement(_venue()) is not None
 
@@ -48,7 +48,7 @@ def test_production_mode_requires_evidence():
     以破除“要证据才能开增强、要开增强才有证据”的循环依赖。
     安全约束不变：未通过裁决的 L4 不进入正式告警。
     """
-    from scam.win11_convergence import _build_enhancement
+    from scam.nvr_runtime import _build_enhancement
     pipeline = _build_enhancement(_venue(enabled=True))
     assert pipeline is not None
     assert pipeline.publish_gated is True
@@ -56,7 +56,7 @@ def test_production_mode_requires_evidence():
 
 def test_evaluation_mode_builds_without_evidence():
     """评估模式：无证据也能构建，用于产出对照证据本身。"""
-    from scam.win11_convergence import _build_enhancement
+    from scam.nvr_runtime import _build_enhancement
     pipeline = _build_enhancement(_venue(enabled=True, evaluation_mode=True))
     assert pipeline is not None
     assert pipeline.evaluation_only is True

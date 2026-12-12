@@ -27,14 +27,13 @@ VENUE = {
 
 @pytest.fixture()
 def isolated(tmp_path, monkeypatch):
-    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
-    monkeypatch.setenv("APPDATA", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
     return tmp_path
 
 
 # -- 只读视图 ---------------------------------------------------------
 def test_view_never_exposes_secret(isolated):
-    from scam.win11_setup import l3_view
+    from scam.setup_wizard import l3_view
     view = l3_view(VENUE)
     text = json.dumps(view, ensure_ascii=False)
     assert "api_key_ref" not in view or True
@@ -44,7 +43,7 @@ def test_view_never_exposes_secret(isolated):
 
 def test_view_reports_key_presence_only(isolated):
     from scam.secrets import set_secret
-    from scam.win11_setup import l3_view
+    from scam.setup_wizard import l3_view
     venue = json.loads(json.dumps(VENUE))
     venue["l3"].pop("key_env")
     venue["l3"]["api_key_ref"] = "cloud-cam1"
@@ -57,26 +56,26 @@ def test_view_reports_key_presence_only(isolated):
 
 # -- 更新 -------------------------------------------------------------
 def test_update_rejects_unknown_fields(isolated):
-    from scam.win11_setup import SetupRejected, apply_l3_update
+    from scam.setup_wizard import SetupRejected, apply_l3_update
     with pytest.raises(SetupRejected):
         apply_l3_update(VENUE, {"cameras": []})
 
 
 def test_update_coerces_numeric_text(isolated):
-    from scam.win11_setup import apply_l3_update
+    from scam.setup_wizard import apply_l3_update
     updated = apply_l3_update(VENUE, {"cloud_max_calls_per_hour": "77"})
     assert updated["l3"]["cloud_max_calls_per_hour"] == 77
 
 
 def test_update_rejects_non_numeric(isolated):
-    from scam.win11_setup import SetupRejected, apply_l3_update
+    from scam.setup_wizard import SetupRejected, apply_l3_update
     with pytest.raises(SetupRejected):
         apply_l3_update(VENUE, {"cloud_max_calls_per_day": "many"})
 
 
 def test_update_stores_key_and_drops_key_env(isolated):
     from scam.secrets import get_secret
-    from scam.win11_setup import apply_l3_update
+    from scam.setup_wizard import apply_l3_update
     updated = apply_l3_update(
         VENUE, {"model": "deepseek-flash", "api_key": "sk-new-123456"},
         camera_id="cam1")
@@ -88,7 +87,7 @@ def test_update_stores_key_and_drops_key_env(isolated):
 
 def test_update_keeps_existing_key_when_blank(isolated):
     from scam.secrets import set_secret
-    from scam.win11_setup import apply_l3_update
+    from scam.setup_wizard import apply_l3_update
     venue = json.loads(json.dumps(VENUE))
     venue["l3"].pop("key_env")
     venue["l3"]["api_key_ref"] = "cloud-cam1"
@@ -100,7 +99,7 @@ def test_update_keeps_existing_key_when_blank(isolated):
 
 
 def test_update_clears_field_on_empty(isolated):
-    from scam.win11_setup import apply_l3_update
+    from scam.setup_wizard import apply_l3_update
     updated = apply_l3_update(VENUE, {"cloud_max_calls_per_hour": ""})
     assert "cloud_max_calls_per_hour" not in updated["l3"]
 

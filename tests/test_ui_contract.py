@@ -37,7 +37,7 @@ from tests.ui_assets import (
 
 FORBIDDEN_TERMS = re.compile(
     r"L[1-4]\b|branch_key|crop_id|bbox_norm|window_key|quiesce|_timeout|"
-    r"convergence|VUS|P3|P4|onset|值守|后台|HTTP \d{3}")
+    r"convergence|VUS|P3|P4|onset|(?<!退出)(?<!停止)值守|后台|HTTP \d{3}")
 
 
 class _Handler(WorkbenchHandler):

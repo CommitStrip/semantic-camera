@@ -1,6 +1,6 @@
-"""UTF-8 子进程与文本 IO 契约（中文 Windows 不得按 GBK 解码）。
+"""UTF-8 子进程与文本 IO 契约（不得按遗留本地代码页如 GBK 解码）。
 
-背景：中文 Windows 的默认代码页是 GBK（cp936）。子进程若只给
+背景：部分宿主的默认代码页是 GBK（cp936）。子进程若只给
 ``text=True`` 而不指定编码，``subprocess`` 会按本地代码页解码子进程输出；
 子进程一旦打印中文（例如 argparse 的中文错误提示），调用方就会抛
 ``UnicodeDecodeError: 'gbk' codec can't decode ...``。

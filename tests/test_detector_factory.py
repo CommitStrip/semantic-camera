@@ -93,7 +93,7 @@ def test_session_options_are_bounded():
 
 def test_runtime_warns_about_rtmdet_limits(capsys):
     """RTMDet 的已知局限必须在加载时说出来：它不能当跌倒检测用。"""
-    from scam.win11_convergence import _warn_if_low_accuracy_detector
+    from scam.nvr_runtime import _warn_if_low_accuracy_detector
 
     class RTMDet:
         pass
@@ -105,7 +105,7 @@ def test_runtime_warns_about_rtmdet_limits(capsys):
 
 
 def test_runtime_does_not_warn_for_unknown_detector(capsys):
-    from scam.win11_convergence import _warn_if_low_accuracy_detector
+    from scam.nvr_runtime import _warn_if_low_accuracy_detector
 
     class SomethingElse:
         pass

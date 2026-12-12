@@ -38,7 +38,7 @@ class Boundary:
 
 class L2Stub:
     def __call__(self, _context):
-        from scam.win11_l2_contract import RelationCandidate, Uncertainty
+        from scam.l2_contract import RelationCandidate, Uncertainty
         return [RelationCandidate("p1", "c1", "holding", "spatial", 0.8,
                                   "v1", Uncertainty())]
 

@@ -172,3 +172,12 @@ def test_onnx_session_options_bound_intra_op_threads():
     assert 1 <= detect.INTRA_OP_THREADS <= 4,         "线程数必须是有界小值（实测 2 线程比默认更快且 CPU 仅 1/9）"
     assert detect.session_options().intra_op_num_threads == detect.INTRA_OP_THREADS
 
+
+def test_embedder_uses_bounded_session_options():
+    """嵌入器同源复用同一份受控会话选项，避免两处各写一套。"""
+    import inspect
+
+    from scam import embed
+
+    source = inspect.getsource(embed.JepaEmbedder.__init__)
+    assert "session_options" in source, "嵌入器必须复用受控会话选项"

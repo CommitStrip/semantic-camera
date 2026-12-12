@@ -20,6 +20,8 @@ from urllib.parse import urlsplit
 
 import numpy as np
 
+from .model_fetch import hf_cache_dir
+
 
 def _post_json(url, body, timeout, headers=None):
     """POST JSON，不跟随重定向（防重定向绕过 SSRF 校验）。"""
@@ -121,7 +123,21 @@ def _extract_json(text):
         return None
 
 
-def _load_tokenizer(auto_tokenizer, model_path):
+def _hf_load_cache_dir(model_path):
+    """仓库 id 加载时的 HF 缓存落点；本地目录加载不改写。
+
+    与 model_fetch.pull 的缓存合同同源（hf_cache_dir）：Linux 未设覆盖
+    变量时缓存落 models_root()/hf-cache（WorkingDirectory 决定），显式
+    HF_* 缓存变量任一设置时 None=上游默认。model_path 是已存在目录时
+    返回 None——本地目录加载不去仓库缓存里找。
+    """
+    if os.path.isdir(model_path):
+        return None
+    cache = hf_cache_dir()
+    return str(cache) if cache else None
+
+
+def _load_tokenizer(auto_tokenizer, model_path, cache_dir=None):
     """加载 tokenizer，并在支持的版本上修正正则配置。
 
     transformers 5.x 会明确警告该 tokenizer 的正则模式不正确、
@@ -130,14 +146,16 @@ def _load_tokenizer(auto_tokenizer, model_path):
 
     旧版本不认识这个关键字参数，因此带参数失败就退回原调用：
     宁可少一个修正，也不要因为版本差异起不来。
+    cache_dir 与模型加载同源注入（None=上游默认，行为不变）。
     """
     try:
         return auto_tokenizer.from_pretrained(
-            model_path, trust_remote_code=True, fix_mistral_regex=True)
+            model_path, trust_remote_code=True, fix_mistral_regex=True,
+            cache_dir=cache_dir)
     except TypeError:
         # 该版本没有这个开关：退回原样加载。
         return auto_tokenizer.from_pretrained(
-            model_path, trust_remote_code=True)
+            model_path, trust_remote_code=True, cache_dir=cache_dir)
 
 
 class CloudProviderError(RuntimeError):
@@ -219,10 +237,7 @@ class CloudOpenAICompat:
     name = "cloud"
 
     def __init__(self, base, model, key_env="SCAM_CLOUD_KEY", timeout=60,
-                 api_key=None, protocol="openai", max_tokens=None,
-                 temperature=0.0, max_attempts=1,
-                 retry_base_delay=0.5, retry_max_delay=8.0,
-                 retry_after_cap=30.0):
+                 api_key=None):
         u = urlsplit(base)
         if u.scheme != "https":
             raise ValueError("云端通道必须 https")
@@ -255,20 +270,6 @@ class CloudOpenAICompat:
         if any(ord(ch) < 32 or ord(ch) == 127 for ch in key):
             raise ValueError("云端通道密钥包含控制字符")
         self.key = key
-        # 协议：OpenAI 兼容 / Anthropic Messages / Gemini generateContent。
-        # 显式选择而非自动嗅探：协议错了必须报错，不能静默改道。
-        from .cloud_protocols import normalize_protocol
-        self.protocol = normalize_protocol(protocol)
-        self.max_tokens = max_tokens
-        self.temperature = float(temperature or 0.0)
-        # 重试：缺省 1 次（不重试），保持既有配置行为完全不变。
-        # 显式配置后按 cloud_retry 的白名单重试瞬时失败。
-        self.max_attempts = max(1, int(max_attempts or 1))
-        self.retry_base_delay = float(retry_base_delay or 0.5)
-        self.retry_max_delay = float(retry_max_delay or 8.0)
-        self.retry_after_cap = float(retry_after_cap or 30.0)
-        #: 每次尝试的重试决策历史（审计用；只记状态码与原因，不记报文）
-        self._retry_history = []
         self.timeout = timeout
         #: 最近一次调用的服务端用量（None=还没有调用）。
         self._last_usage = None
@@ -277,10 +278,6 @@ class CloudOpenAICompat:
         self._usage_lock = threading.Lock()
         #: 最近一次调用的 usage（**仅作便利属性**，不做请求级保证）。
         self._request_usage = None
-        #: 本次请求的端点/认证头覆盖（非 OpenAI 协议用；None=走历史路径）。
-        #: 只由 _request_parts 在同一次调用的作用域内设置，调用结束即清空。
-        self._request_url = None
-        self._request_headers = None
 
     @staticmethod
     def _context_text(context):
@@ -477,70 +474,10 @@ class CloudOpenAICompat:
                               "content": self._context_text(context)},
                              {"role": "user", "content": content}]}
 
-    def _build_request(self, prompt, frames_b64, context):
-        """按当前协议构造 (url, headers, body)。
-
-        OpenAI 兼容协议的请求体与历史实现逐字节一致；另两种协议由
-        cloud_protocols 负责翻译，上层重试/错误分类/记账都不变。
-        """
-        from .cloud_protocols import build_request
-        return build_request(
-            self.protocol, base=self.base, model=self.model,
-            api_key=self.key, prompt=prompt, frames_b64=frames_b64,
-            context=context, max_tokens=self.max_tokens,
-            temperature=self.temperature)
-
-    def _post_with_retry(self, url, body, headers):
-        """带退避的重试；是否重试由 cloud_retry 的纯策略决定。
-
-        只重试已知瞬时的失败（429 / 5xx / 传输层超时或连接重置）。
-        401/403/400/404 与**响应体结构错误**一律不重试：前者重试无意义
-        （还会触发作废策略），后者说明服务端已答复，重发等于重复计费。
-        """
-        from . import cloud_retry
-        attempts = max(1, int(getattr(self, "max_attempts", 1) or 1))
-        last = None
-        for attempt in range(1, attempts + 1):
-            try:
-                return _post_json(url, body, self.timeout, headers)
-            except Exception as exc:  # noqa: BLE001 - 分类后要么重试要么抛出
-                last = exc
-                status = self._safe_status(exc)
-                detail = None
-                if status is None:
-                    detail = type(exc).__name__
-                    reason = getattr(exc, "reason", None)
-                    if reason is not None:
-                        detail = type(reason).__name__ or detail
-                should, delay, why = cloud_retry.decide(
-                    attempt=attempt, max_attempts=attempts, status=status,
-                    transport_detail=detail,
-                    headers=(getattr(exc, "headers", None) or {}),
-                    retry_after_cap=getattr(self, "retry_after_cap",
-                                            cloud_retry.DEFAULT_RETRY_AFTER_CAP))
-                # 记录本次尝试的重试决策，供审计（不记报文）
-                history = getattr(self, "_retry_history", None)
-                if isinstance(history, list):
-                    history.append({"attempt": attempt, "status": status,
-                                    "detail": detail, "retry": bool(should),
-                                    "delay_s": delay, "reason": why})
-                if not should:
-                    raise
-                time.sleep(delay)
-        raise last if last is not None else RuntimeError("retry_exhausted")
-
     def _complete(self, body):
-        """发一次请求并解析。**签名保持单参数**：既有桩/测试与调用方
-        都按 _complete(body) 覆写或调用；协议差异由 body 自带的 url/headers
-        携带（见 _request_parts），不改这个入口的形状。
-        """
-        # url/headers 由调用方通过 _complete_with 传入的局部值决定；
-        # 直接调 _complete(body) 的既有代码仍走 OpenAI 历史路径。
-        url = getattr(self, "_request_url", None) or self._chat_url()
-        headers = getattr(self, "_request_headers", None) or {
-            "Authorization": f"Bearer {self.key}"}
+        headers = {"Authorization": f"Bearer {self.key}"}
         try:
-            resp = self._post_with_retry(url, body, headers)
+            resp = _post_json(self._chat_url(), body, self.timeout, headers)
         except Exception as exc:
             # 请求失败：本次用量记未知，绝不残留上一次的成功值。
             self._record_failure_usage()
@@ -580,10 +517,6 @@ class CloudOpenAICompat:
         失败语义：message 结构异常时抛 CloudProviderError，但**异常上带 usage**
         （已经收到的真实用量不能因为后续解析失败而被丢弃）。
         """
-        # 用 getattr 兜底：测试/外部工具可能用 __new__ 构造只装了部分状态的
-        # 实例，此时缺 protocol 字段应退回历史 OpenAI 语义，而不是 AttributeError。
-        if getattr(self, "protocol", "openai") != "openai":
-            return self._parse_protocol_response(resp)
         usage = self._usage_from_response(resp)
         self._set_usage(usage)   # 保留实例级历史，供审计；不作为请求级来源
         try:
@@ -596,52 +529,14 @@ class CloudOpenAICompat:
             raise error from None
         return message, usage
 
-    def _parse_protocol_response(self, resp):
-        """非 OpenAI 协议的响应解析：统一成 (message, usage)。
-
-        message 归一成 {"content": text} 的形状，让上层理解链不必区分协议；
-        usage 由 cloud_protocols 按各协议字段名映射，缺失记 None。
-        """
-        from .cloud_protocols import parse_response
-        try:
-            text, usage = parse_response(self.protocol, resp)
-        except (KeyError, IndexError, TypeError, ValueError) as exc:
-            # 文本取不到也要把已产生的用量留下来（计费已经发生）
-            from .cloud_protocols import _usage_for
-            usage = _usage_for(self.protocol, resp)
-            self._set_usage(usage)
-            error = CloudProviderError(
-                "cloud_bad_response", detail=type(exc).__name__)
-            error.usage = usage
-            raise error from None
-        self._set_usage(usage)
-        return {"content": text}, usage
-
-    def _request_body(self, prompt, frames_b64, context):
-        """构造本次 body，并把非 OpenAI 协议需要的 url/headers 放进本次槽位。
-
-        槽位只在本次调用内生效（调用方在 finally 里清空），因此并发下不会串。
-        OpenAI 协议两者都保持 None，_complete 走历史路径，逐字节不变。
-        """
-        if getattr(self, "protocol", "openai") == "openai":
-            return self._message_content(prompt, frames_b64, context)
-        url, headers, body = self._build_request(prompt, frames_b64, context)
-        self._request_url = url
-        self._request_headers = headers
-        return body
-
     def understand(self, prompt, frames_b64, context=None):
         """结构化通道：要求模型返回 JSON（环境识别等）。
 
         返回值语义不变（JSON 或 None）；本次请求的 usage 由
         ``last_call_usage`` 单独取，见该属性说明。
         """
-        try:
-            body = self._request_body(prompt, frames_b64, context)
-            message, usage = self._complete(body)
-        finally:
-            self._request_url = None
-            self._request_headers = None
+        message, usage = self._complete(
+            self._message_content(prompt, frames_b64, context))
         self._request_usage = usage
         return _extract_json(message.get("content") if isinstance(
             message, dict) else None)
@@ -655,12 +550,8 @@ class CloudOpenAICompat:
         **返回值里带上本次请求的 usage**（请求级绑定）：并发时调用方
         不能靠共享的 last_usage 反查自己那次的用量。
         """
-        try:
-            body = self._request_body(prompt, frames_b64, context)
-            message, usage = self._complete(body)
-        finally:
-            self._request_url = None
-            self._request_headers = None
+        message, usage = self._complete(
+            self._message_content(prompt, frames_b64, context))
         self._request_usage = usage
         text = ""
         if isinstance(message, dict):
@@ -836,15 +727,17 @@ class LocalTransformers:
         # InternVL 自定义 __init__ 不接受 dtype 参数（用 torch_dtype）；
         # C173-A3：显式传参（缺省 FP32 与既有合同一致），失败如实上抛，
         # 绝不自动回退 FP32。
+        cache_dir = _hf_load_cache_dir(self.model_path)
         model = AutoModel.from_pretrained(
             self.model_path, torch_dtype=self._torch_dtype(),
-            low_cpu_mem_usage=True, trust_remote_code=True).eval()
+            low_cpu_mem_usage=True, trust_remote_code=True,
+            cache_dir=cache_dir).eval()
         self._configure_precision(model)
         self._configure_attention(model)
         self._configure_vision_execution(model)
         self._model = model
         self._tokenizer = _load_tokenizer(
-            AutoTokenizer, self.model_path)
+            AutoTokenizer, self.model_path, cache_dir=cache_dir)
         import torchvision.transforms as T
         self._transform = T.Compose([
             T.Lambda(lambda img: img.convert("RGB")
@@ -867,7 +760,7 @@ class LocalTransformers:
 
         并发调用单飞合并：同一时刻至多一个加载线程（其余调用汇入同一
         次加载等待）。默认参数零变化——既有调用方（environment/
-        semantic_updater/slow_core 的延迟加载路径）行为不受影响。
+        understanding_worker/slow_core 的延迟加载路径）行为不受影响。
         """
         if self._model is not None:
             return True
@@ -928,7 +821,7 @@ class LocalTransformers:
             return None
 
     def understand_frames(self, prompt, frames_b64, frames_meta=None):
-        """understand 的显式失败版本：异常上抛（供 win11_l3 适配层分类为
+        """understand 的显式失败版本：异常上抛（供 L3 适配层分类为
         model_unavailable/infer_failed 等），返回值语义与 understand 一致。
         """
         try:
@@ -1133,15 +1026,7 @@ def build_provider(cfg):
                                      cfg.get("model", ""),
                                      key_ref,
                                      cfg.get("timeout", 60),
-                                     api_key=cfg.get("api_key"),
-                                     # 协议显式选择：openai/anthropic/gemini。
-                                     # 缺省 openai 保持既有配置行为不变。
-                                     protocol=cfg.get("protocol", "openai"),
-                                     max_tokens=cfg.get("max_tokens"),
-                                     temperature=cfg.get("temperature", 0.0),
-                                     max_attempts=cfg.get("max_attempts", 1),
-                                     retry_after_cap=cfg.get(
-                                         "retry_after_cap", 30.0))
+                                     api_key=cfg.get("api_key"))
         if ch == "transformers":
             return build_local_transformers(
                 cfg.get("model_path", "OpenGVLab/InternVL3_5-1B-Instruct"),
@@ -1151,12 +1036,6 @@ def build_provider(cfg):
                 attention_implementation=cfg.get("attention_implementation"),
                 vision_chunk_size=cfg.get("vision_chunk_size"),
                 max_new_tokens=cfg.get("max_new_tokens"))
-        if ch == "hf-vlm":
-            # 通用 HF 视觉语言模型（processor + generate）：不绑定模型族。
-            # 与 transformers 通道并列而非替换——后者保留给 InternVL，
-            # 既有配置行为逐字节不变。
-            from .hf_vlm import build_hf_vision_provider
-            return build_hf_vision_provider(cfg)
     except (ValueError, KeyError, socket.gaierror):
         return None
     return None

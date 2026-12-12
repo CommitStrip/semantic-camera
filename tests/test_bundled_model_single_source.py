@@ -18,23 +18,6 @@ def test_bundled_detector_is_a_registry_entry():
 
 
 def test_bundled_detector_path_points_at_models_dir():
-    path = model_registry.bundled_detector_path(Path("C:/pkg"))
+    path = model_registry.bundled_detector_path(Path("/opt/pkg"))
     assert path.parent.name == "models"
     assert path.name == model_registry.BUNDLED_DETECTOR_FILE
-
-
-def test_build_script_uses_registry_name():
-    """构建脚本不得自己写字面量：否则改名后包与代码会再次不一致。"""
-    source = Path(__file__).resolve().parents[1].joinpath(
-        "packaging", "build_win11.py").read_text(encoding="utf-8")
-    assert "BUNDLED_DETECTOR_FILE" in source
-    assert '"person-detector.onnx"' not in source
-    assert "'person-detector.onnx'" not in source
-
-
-def test_launcher_and_desktop_use_registry_name():
-    root = Path(__file__).resolve().parents[1].joinpath("scam")
-    for name in ("win11_launcher.py", "win11_desktop.py"):
-        text = root.joinpath(name).read_text(encoding="utf-8")
-        assert "bundled_detector_path" in text, name
-        assert "person-detector.onnx" not in text, name

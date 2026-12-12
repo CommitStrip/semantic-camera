@@ -7,7 +7,7 @@ import time
 
 import pytest
 
-from scam.win11_convergence import _auto_establish_baselines
+from scam.nvr_runtime import _auto_establish_baselines
 
 
 def _init_legacy_db(path):

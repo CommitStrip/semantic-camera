@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Windows 长路径 \\?\\ 统一写入辅助函数与 >150 字符路径提示测试。"""
+"""深路径统一写入辅助与 >150 字符路径提示测试。"""
 
 from __future__ import annotations
 
@@ -8,23 +8,10 @@ import os
 from scam.blob_store import put_blob, read_verified
 from scam.platform import (
     collect_path_length_warnings,
-    is_windows,
     to_long_path,
     write_bytes_atomic,
 )
-from scam.win11_convergence import ConvergenceRuntime
-
-
-def test_to_long_path_adds_extended_prefix_on_windows():
-    raw = r"D:\deep\folder\file.bin"
-    res = to_long_path(raw)
-    if is_windows():
-        assert res == r"\\?\D:\deep\folder\file.bin"
-        assert to_long_path(res) == res
-        unc = to_long_path(r"\\server\share\folder\file.bin")
-        assert unc == r"\\?\UNC\server\share\folder\file.bin"
-    else:
-        assert os.path.isabs(res)
+from scam.nvr_runtime import ConvergenceRuntime
 
 
 def test_unified_write_helper_and_blob_store_handle_over_260_chars(tmp_path):
@@ -47,7 +34,7 @@ def test_unified_write_helper_and_blob_store_handle_over_260_chars(tmp_path):
 
 
 def test_path_length_over_150_chars_produces_warning(tmp_path):
-    short_dir = r"D:\scam\data"
+    short_dir = "data-short"
     assert collect_path_length_warnings(data_dir=short_dir, recording_root=short_dir) == []
 
     pad = max(60, 170 - len(str(tmp_path)))

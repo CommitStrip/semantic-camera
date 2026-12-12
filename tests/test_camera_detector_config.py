@@ -140,7 +140,7 @@ def test_l2_scope_notice_mentions_person_only():
 
 def test_new_camera_defaults_to_person():
     """新配置继续使用出厂人物默认。"""
-    from scam.win11_setup import build_initial_venue
+    from scam.setup_wizard import build_initial_venue
     venue = build_initial_venue(_payload())
     det = venue["cameras"][0]["detector"]
     assert det["classes"] == ["person"]
@@ -148,7 +148,7 @@ def test_new_camera_defaults_to_person():
 
 
 def test_new_camera_can_choose_generic_weight_and_classes():
-    from scam.win11_setup import build_initial_venue
+    from scam.setup_wizard import build_initial_venue
     venue = build_initial_venue(_payload(
         detector_model=COCO, detector_classes=["person", "car", "dog"]))
     det = venue["cameras"][0]["detector"]
@@ -156,7 +156,7 @@ def test_new_camera_can_choose_generic_weight_and_classes():
 
 
 def test_new_camera_rejects_unsupported_class():
-    from scam.win11_setup import build_initial_venue
+    from scam.setup_wizard import build_initial_venue
     with pytest.raises(ValueError):
         build_initial_venue(_payload(detector_classes=["person", "car"]))
 
@@ -170,7 +170,7 @@ def test_unknown_weight_is_left_to_runtime_rejection():
     明确拒绝（不猜类别），那才是该拦住的地方。
     """
     from scam.detector_factory import load_detector
-    from scam.win11_setup import build_initial_venue
+    from scam.setup_wizard import build_initial_venue
     venue = build_initial_venue(_payload(detector_model="models/nope.onnx"))
     det = venue["cameras"][0]["detector"]
     assert det["model"].endswith("nope.onnx")
@@ -186,7 +186,7 @@ def test_old_config_single_class_is_untouched():
     所以"detector 完全没有 classes"不是合法配置，不能拿它当用例前提。
     这里用真实合法的旧配置（单类 person）验证不被扩大。
     """
-    from scam.win11_setup import merge_venue_for_edit
+    from scam.setup_wizard import merge_venue_for_edit
     existing = {"version": "0.3", "cameras": [
         {"id": "old", "name": "旧相机", "enabled": True,
          "source": "C:/o.mp4", "source_kind": "file",
@@ -206,7 +206,7 @@ def test_old_config_single_class_is_untouched():
 # ==================== 五、保存 / 重载 / 编辑 / 相机隔离 ====================
 
 def _write(tmp_path, venue):
-    from scam.win11_setup import write_config_atomic
+    from scam.setup_wizard import write_config_atomic
     path = tmp_path / "venue.json"
     write_config_atomic(str(path), venue, overwrite=True)
     return str(path)
@@ -219,7 +219,7 @@ def _read(path):
 
 def test_config_persists_across_reload(tmp_path):
     """真实写盘 → 读回：类别与模型原样保留。"""
-    from scam.win11_setup import build_initial_venue
+    from scam.setup_wizard import build_initial_venue
     venue = build_initial_venue(_payload(
         camera_id="cama", detector_model=COCO,
         detector_classes=["person", "car", "dog"]))
@@ -232,7 +232,7 @@ def test_config_persists_across_reload(tmp_path):
 
 def test_two_cameras_keep_separate_detector_config(tmp_path):
     """单相机显式选通用权重与类别，其他相机不变。"""
-    from scam.win11_setup import build_initial_venue, merge_venue_for_edit
+    from scam.setup_wizard import build_initial_venue, merge_venue_for_edit
     venue = build_initial_venue(_payload(
         camera_id="cama", name="A", detector_model=COCO,
         detector_classes=["person", "car"]))
@@ -247,7 +247,7 @@ def test_two_cameras_keep_separate_detector_config(tmp_path):
 
 def test_prefill_returns_saved_classes(tmp_path):
     """重新打开页面时能回填已保存类别（否则保存会退回默认）。"""
-    from scam.win11_setup import build_initial_venue, prefill_from_venue
+    from scam.setup_wizard import build_initial_venue, prefill_from_venue
     venue = build_initial_venue(_payload(
         camera_id="cama", detector_model=COCO,
         detector_classes=["person", "car", "dog"]))
@@ -259,7 +259,7 @@ def test_prefill_returns_saved_classes(tmp_path):
 
 def test_editing_unrelated_field_keeps_detector_config(tmp_path):
     """只改名不会把类别改掉，也不会影响另一台相机。"""
-    from scam.win11_setup import build_initial_venue, merge_venue_for_edit
+    from scam.setup_wizard import build_initial_venue, merge_venue_for_edit
     venue = build_initial_venue(_payload(
         camera_id="cama", name="A", detector_model=COCO,
         detector_classes=["person", "car"]))
@@ -280,7 +280,7 @@ def test_editing_unrelated_field_keeps_detector_config(tmp_path):
 
 def test_edit_rejects_switching_to_weight_unsupported_classes(tmp_path):
     """换到人物权重但原类别含 car：必须拒绝，不保留无效类别。"""
-    from scam.win11_setup import SetupRejected, build_initial_venue, merge_venue_for_edit
+    from scam.setup_wizard import SetupRejected, build_initial_venue, merge_venue_for_edit
     venue = build_initial_venue(_payload(
         camera_id="cama", detector_model=COCO,
         detector_classes=["person", "car"]))
@@ -293,7 +293,7 @@ def test_edit_rejects_switching_to_weight_unsupported_classes(tmp_path):
 
 def test_edit_can_explicitly_change_classes(tmp_path):
     """编辑时显式提交新类别 → 采用（校验通过的前提下）。"""
-    from scam.win11_setup import build_initial_venue, merge_venue_for_edit
+    from scam.setup_wizard import build_initial_venue, merge_venue_for_edit
     venue = build_initial_venue(_payload(
         camera_id="cama", detector_model=COCO,
         detector_classes=["person"]))
@@ -309,7 +309,7 @@ def test_edit_can_explicitly_change_classes(tmp_path):
 
 # ==================== 六、实际检测差异 ====================
 
-IMGDIR = (r"C:/Users/Mr.X/AppData/Local/Temp/scam-dsh/"
+IMGDIR = ("/tmp/scam-dsh/"
           r"p45-l3-request-capture-20261123-0308-evidence/images")
 
 

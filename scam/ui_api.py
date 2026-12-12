@@ -1,4 +1,4 @@
-"""ui_api.py —— Win11 新界面（scam/ui）所需的读接口投影。
+"""ui_api.py —— 工作台界面（scam/ui）所需的读接口投影。
 
 为什么单独一层：界面要的是"卡片/详情/摘要"这种面向使用的形状，而库里存的是
 原始观察、描述版本、通知与录像引用。把投影集中在这里，好处有三：
@@ -71,7 +71,7 @@ def _local_day_bounds(day_text, now=None, tz=None):
 
     tz 参数：None 表示用系统本地时区（生产路径）；传入 tzinfo（如
     ZoneInfo("America/New_York")）时按该时区求零点。可注入是为了让夏令时
-    用例在任意机器上可重复——Windows 的 C 运行时只认 time.timezone 偏移，
+    用例在任意机器上可重复——部分平台的 C 运行时只认 time.timezone 偏移，
     不加载 TZ 指定的时区规则文件，靠改 TZ 环境变量测不出 DST。
     """
     now = float(now if now is not None else time.time())
@@ -223,6 +223,58 @@ def _today_counts(state, cameras, day=None):
         store.close()
 
 
+def _camera_runtime_status(state, camera_id):
+    """相机热加载第二片：单相机 runtime_status（camera_rows 逐行投影）。
+
+    口径（与 server.WorkbenchState._camera_op_status 合同一致）：
+    - 有操作状态记录（排队/应用中/终态）→ 原样透出 status 值
+      （queued|applying|active|failed|restart_required），失败原码随
+      record["error"] 由 _camera_runtime_error 另行透出；
+    - 无记录 → runtime.cameras 快照含其 id 为 "active"，否则
+      "restart_required"；
+    - runtime 缺席 → 一律 "restart_required"（空态不冒充已接入）。
+    """
+    getter = getattr(state, "camera_op_status_snapshot", None)
+    if callable(getter):
+        try:
+            record = (getter() or {}).get(str(camera_id))
+        except Exception:  # noqa: BLE001
+            record = None
+        if isinstance(record, dict) and record.get("status"):
+            return str(record["status"])
+    runtime = getattr(state, "runtime", None)
+    if runtime is None:
+        return "restart_required"
+    try:
+        cameras = runtime.cameras or []
+    except Exception:  # noqa: BLE001
+        return "restart_required"
+    for item in cameras:
+        if isinstance(item, dict) \
+                and str(item.get("id") or "") == str(camera_id):
+            return "active"
+    return "restart_required"
+
+
+def _camera_runtime_error(state, camera_id):
+    """该相机最近一次热加载失败原码（无失败返回 None；不造码）。
+
+    只在 runtime_status == "failed" 的行有意义；桌面据此呈现
+    「接入失败：<error>」，原码照抄 runtime 返回值。
+    """
+    getter = getattr(state, "camera_op_status_snapshot", None)
+    if not callable(getter):
+        return None
+    try:
+        record = (getter() or {}).get(str(camera_id))
+    except Exception:  # noqa: BLE001
+        return None
+    if isinstance(record, dict):
+        error = record.get("error")
+        return str(error) if error else None
+    return None
+
+
 def camera_rows(state, *, day=None):
     """设备页与首页画面格需要的相机行（名称、状态、今天事件数、录像）。"""
     configured = _camera_config(state)
@@ -295,12 +347,6 @@ def camera_rows(state, *, day=None):
                 last_change = max(0.0, now - float(live["last_change_at"]))
             except (TypeError, ValueError):
                 last_change = None
-        det = config.get("detector")
-        detector_enabled = bool(
-            isinstance(det, dict)
-            and det.get("engine") == "onnx"
-            and det.get("model")
-        )
         rows.append({
             "id": camera_id,
             "camera": camera_id,
@@ -316,8 +362,6 @@ def camera_rows(state, *, day=None):
             "frame_at": frame_at,
             "frame_url": frame_url(camera_id, frame_at,
                                    live.get("has_frame") is True),
-            "stream_url": stream_url(camera_id,
-                                     live.get("has_frame") is True),
             "stalled_seconds": (round(stalled_s, 1)
                                 if stalled_s is not None else None),
             "last_change_s": (round(last_change, 1)
@@ -331,11 +375,20 @@ def camera_rows(state, *, day=None):
             # 固定码 + 可读原因，不回显路径；detector_detail 已在后端
             # 做过 basename 处理。
             "capability": capability,
-            "detector_enabled": detector_enabled,
             "detector_unavailable": detector_unavailable,
             "monitor_only": monitor_only,
             "detector_issue": detector_issue,
             "detector_detail": detector_detail,
+            # 相机热加载第二片：逐行热加载状态（queued|applying|active|
+            # failed|restart_required）+ 失败原码（无失败为 None）。
+            # 纯新增键：既有键零改动。停用相机不带该键（无可热加载对象，
+            # restart_required 提示对停用行是噪声）。
+            "runtime_status": (
+                _camera_runtime_status(state, camera_id) if enabled else None
+            ),
+            "runtime_error": (
+                _camera_runtime_error(state, camera_id) if enabled else None
+            ),
         })
     return rows
 
@@ -346,22 +399,10 @@ def frame_url(camera_id, frame_at=None, has_frame=True):
         return None
     base = "/api/frame/%s" % (camera_id,)
     try:
-        stamp = int(round(float(frame_at) * 10)) if frame_at else 0
+        stamp = int(float(frame_at)) if frame_at else 0
     except (TypeError, ValueError):
         stamp = 0
     return "%s?w=640&t=%d" % (base, stamp)
-
-
-def stream_url(camera_id, has_frame=True, width=640, fps=30):
-    """实时视频流地址（MJPEG）；无可用帧时不返回。
-
-    fps 显式带上：不带时后端用自己的默认值，前后端口径可能不一致，
-    出现"摄像头 30 帧、预览只有 10 帧"这种对不上的情况。
-    """
-    if not has_frame:
-        return None
-    return "/api/stream/video/%s?w=%d&fps=%d" % (
-        camera_id, int(width or 640), int(fps or 30))
 
 
 def snapshots(state, *, ids=None, width=640):
@@ -378,7 +419,6 @@ def snapshots(state, *, ids=None, width=640):
         # 必须继续给预览地址，否则首页会落入"未连接"。
         # 检测故障与画面故障是两件事，不能因为检测装不上就藏掉画面。
         preview_states = ("online", "stalled", "detector_unavailable")
-        can_preview = row["state"] in preview_states
         items.append({
             "camera": row["id"],
             "state": row["state"],
@@ -387,8 +427,8 @@ def snapshots(state, *, ids=None, width=640):
             "last_change_s": row["last_change_s"],
             "stalled_seconds": row["stalled_seconds"],
             "today_events": row["today_events"],
-            "url": (row["frame_url"] if can_preview else None),
-            "stream_url": (row.get("stream_url") if can_preview else None),
+            "url": (row["frame_url"] if row["state"] in preview_states
+                    else None),
             # 逐相机检测能力与原因（与 /api/cameras 同源）。
             "capability": row.get("capability"),
             "detector_unavailable": row.get("detector_unavailable"),
@@ -632,22 +672,7 @@ def _recordings(store, event_id):
     return out
 
 
-def _merge_mode(state):
-    runtime = getattr(state, "runtime", None)
-    worker = getattr(runtime, "understanding", None) if runtime is not None else None
-    if worker is not None:
-        val = str(getattr(worker, "merge_mode", "auto") or "auto").strip().lower()
-        if val in ("auto", "rule", "off"):
-            return val
-    _path, venue = _load_venue_for_write(state)
-    if isinstance(venue, dict) and isinstance(venue.get("events"), dict):
-        val = str(venue["events"].get("merge_mode") or "auto").strip().lower()
-        if val in ("auto", "rule", "off"):
-            return val
-    return "auto"
-
-
-def _card(store, row, categories, state, *, merge_mode=None):
+def _card(store, row, categories, state):
     """事件卡（列表行）字段；字段缺失如实为 None，不补零。"""
     event_id = row["event_id"]
     latest = _latest_description(store, event_id)
@@ -656,21 +681,6 @@ def _card(store, row, categories, state, *, merge_mode=None):
     frames = _keyframes(store, event_id, state)
     recordings = _recordings(store, event_id)
     text = latest.get("text") if latest else None
-    mode = merge_mode if merge_mode is not None else _merge_mode(state)
-    episode = None
-    if mode != "off":
-        payload = _loads(row.get("payload"), {})
-        raw_ep = payload.get("episode") if isinstance(payload, dict) else None
-        episode = raw_ep if isinstance(raw_ep, dict) else None
-        if (episode is None or episode.get("judge") == "pending") and latest:
-            try:
-                from .l4_continuity import link_event
-                episode = link_event(store, event_id, persist=False,
-                                     backfill=True, mode=mode)
-            except Exception:  # noqa: BLE001
-                episode = None
-        if isinstance(episode, dict) and episode.get("judge") == "pending":
-            episode = None
     return {
         "event_id": event_id,
         "camera": row["camera_id"],
@@ -702,20 +712,7 @@ def _card(store, row, categories, state, *, merge_mode=None):
         # 看起来像已经发布的正式结论。
         "gate": gate_state_for_payload(
             _loads(latest.get("payload"), {}) if latest else {}),
-        "disabled": bool(_understanding_disabled(state) and latest is None),
-        "episode": episode,
     }
-
-
-def _understanding_disabled(state):
-    runtime = getattr(state, "runtime", None)
-    worker = getattr(runtime, "understanding", None) if runtime is not None else None
-    if worker is not None:
-        return getattr(worker, "provider", None) is None
-    _path, venue = _load_venue_for_write(state)
-    if isinstance(venue, dict):
-        return (venue.get("l3") or {}).get("enabled") is not True
-    return False
 
 
 def _understanding(store, event_id):
@@ -758,7 +755,6 @@ def _event_rows(store, *, camera=None, day=None, status=None, category=None,
     where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
     sql = ("SELECT e.event_id, e.camera_id, e.t_start, e.t_last, e.t_end,"
            " e.end_reason, e.state, e.kinds_seen, e.object_refs,"
-           " e.payload AS payload,"
            " r.time_kind AS time_kind"
            " FROM events e LEFT JOIN runs r ON r.run_id = e.run_id" + where +
            " ORDER BY e.t_start %s, e.event_id %s"
@@ -771,7 +767,7 @@ def _event_rows(store, *, camera=None, day=None, status=None, category=None,
     return rows
 
 
-def _filter_status(store, rows, status, *, understanding_disabled=False):
+def _filter_status(store, rows, status):
     if not status or status == "all":
         return rows
     keep = []
@@ -789,26 +785,24 @@ def _filter_status(store, rows, status, *, understanding_disabled=False):
                 (reason in ("failed", "throttled", "dropped",
                             "provider_unavailable") and not described)):
             continue
-        # 「分析未完成」= 分析中 + 排队 + 部分跳过 + 失败（未开启理解时不把 open 算作分析中）
+        # 「分析未完成」= 分析中 + 排队 + 部分跳过 + 失败
         if status == "unfinished" and not (
                 not described and (reason is not None
-                                   or (row["state"] == "open"
-                                       and not understanding_disabled))):
+                                   or row["state"] == "open")):
             continue
         keep.append(row)
     return keep
 
 
 def _count_matches(store, *, camera=None, day=None, status=None, category=None,
-                   q=None, understanding_disabled=False):
+                   q=None):
     """过滤后的真实命中数（搜索条上的「命中 N 个事件」必须与列表一致）。
 
     只对带 `q` 的请求计算：其余情况列表本身已经给出全量/分页，不需要
     额外扫库。命中口径与列表完全复用同一套过滤函数，不另写一套条件。
     """
     rows = _event_rows(store, camera=camera, day=day, limit=0, order="newest")
-    rows = _filter_status(store, rows, status,
-                          understanding_disabled=understanding_disabled)
+    rows = _filter_status(store, rows, status)
     if category and category != "all":
         categories = _class_categories(store, [r["event_id"] for r in rows])
         rows = [r for r in rows
@@ -827,7 +821,7 @@ def _count_matches(store, *, camera=None, day=None, status=None, category=None,
 
 def _filtered_rows(store, *, camera=None, day=None, status=None,
                   category=None, q=None, cursor=None, order="newest",
-                  tz=None, understanding_disabled=False):
+                  tz=None):
     """在**分页之前**筛出命中事件行（只筛不建卡片）。
 
     第 30 轮：把"筛"与"建卡片"拆开。卡片要查证据/缩略图/录像引用，
@@ -837,8 +831,7 @@ def _filtered_rows(store, *, camera=None, day=None, status=None,
     needle = str(q or "").strip().lower()
     rows = _event_rows(store, camera=camera, day=day, cursor=cursor,
                        limit=0, order=order, tz=tz)
-    rows = _filter_status(store, rows, status,
-                          understanding_disabled=understanding_disabled)
+    rows = _filter_status(store, rows, status)
     if category and category != "all":
         cats = _class_categories(store, [r["event_id"] for r in rows])
         rows = [r for r in rows if cats.get(r["event_id"]) == category]
@@ -859,8 +852,7 @@ def _cards_for_rows(store, state, rows):
     if not rows:
         return []
     cats = _class_categories(store, [r["event_id"] for r in rows])
-    mode = _merge_mode(state)
-    return [_card(store, row, cats, state, merge_mode=mode) for row in rows]
+    return [_card(store, row, cats, state) for row in rows]
 
 
 def event_page(state, *, camera=None, day=None, status=None, category=None,
@@ -908,29 +900,25 @@ def event_page(state, *, camera=None, day=None, status=None, category=None,
         return payload
     try:
         raw_limit = max(1, min(int(limit or PAGE_SIZE), 200))
-        disabled = _understanding_disabled(state)
         # 第 30 轮：先筛行（便宜），只为当前页建卡片（贵）。
         # matched 用**完整筛选结果**计数，不再受 hard_cap 截断少报。
         rows = _filtered_rows(store, camera=camera, day=day, status=status,
                               category=category, q=q, cursor=cursor,
-                              order=order, tz=tz,
-                              understanding_disabled=disabled)
+                              order=order, tz=tz)
         page_rows = rows[:raw_limit]
         payload["events"] = _cards_for_rows(store, state, page_rows)
         payload["total"] = len(rows)
         if q:
             all_rows = _filtered_rows(store, camera=camera, day=day,
                                       status=status, category=category, q=q,
-                                      cursor=None, order=order, tz=tz,
-                                      understanding_disabled=disabled)
+                                      cursor=None, order=order, tz=tz)
             payload["matched"] = len(all_rows)
         # 游标必须来自**本页最后一条**（不是整个结果集的最后一条），
         # 否则第二页会直接从末尾开始，中间的项全被跳过。
         if len(rows) > raw_limit and page_rows:
             payload["next_cursor"] = "%s|%s" % (page_rows[-1]["t_start"],
                                                 page_rows[-1]["event_id"])
-        payload["counts"] = _status_counts(store,
-                                           understanding_disabled=disabled)
+        payload["counts"] = _status_counts(store)
         return payload
     except ValueError:
         payload["reason"] = "invalid_cursor"
@@ -944,7 +932,7 @@ def event_page(state, *, camera=None, day=None, status=None, category=None,
         store.close()
 
 
-def _status_counts(store, *, understanding_disabled=False):
+def _status_counts(store):
     """筛选芯片上的计数：全部 / 待确认 / 已确认 / 分析未完成。
 
     只统计当前库里的事件；有任何读取异常就整块返回 None，由前端显示「—」，
@@ -971,8 +959,7 @@ def _status_counts(store, *, understanding_disabled=False):
         elif picked == "confirmed":
             confirmed += 1
         if not described and (understanding.get("reason") is not None
-                              or (row["state"] == "open"
-                                  and not understanding_disabled)):
+                              or row["state"] == "open"):
             unfinished += 1
     return {
         "all": total,
@@ -1008,44 +995,33 @@ def event_detail(state, event_id):
         except Exception:  # noqa: BLE001
             learning = None
         category = _class_categories(store, [event_id]).get(event_id)
-        # 事件内的动作序列：一个事件把连续动作聚合在一起（避免列表刷屏），
-        # 但聚合之后必须能看到过程，否则用户只拿到"时间区间 + 对象总数"。
-        # 数据本来就在 event_observations / observations 里，这里如实取出。
-        observations = []
-        try:
-            observations = [dict(item) for item in store.conn.execute(
-                "SELECT o.observation_id, o.observed_at, o.kind, o.sub,"
-                " o.object_ref, eo.role FROM event_observations eo"
-                " JOIN observations o ON o.observation_id=eo.observation_id"
-                " WHERE eo.event_id=? ORDER BY o.observed_at, o.sub",
-                (event_id,))]
-        except Exception:  # noqa: BLE001
-            observations = []
-        # 描述版本：每条带 covers_from/covers_to（它说的那段区间），
-        # 前端据此把描述挂到时间线上。此前完全没返回，界面只能看到
-        # 最后一条结论，中间的增量描述一条都看不到。
-        descriptions = []
-        try:
-            for item in store.description_versions(event_id):
-                row = dict(item)
-                raw_payload = row.pop("payload", None)
-                try:
-                    payload = (json.loads(raw_payload)
-                               if isinstance(raw_payload, str)
-                               and raw_payload.strip() else {})
-                except ValueError:
-                    payload = {}
-                if isinstance(payload, dict):
-                    row["covers_from"] = payload.get("covers_from")
-                    row["covers_to"] = payload.get("covers_to")
-                descriptions.append(row)
-        except Exception:  # noqa: BLE001
-            descriptions = []
+        # 解法④：事件 payload 里的 reread 块（补读段/回看账目）如实透出。
+        # payload 缺失/解析失败/无 reread 键 → None，不伪造；
+        # payload 是合法 JSON 但不是对象（如数组）时同样如实 None，不崩。
+        payload_block = _loads(event.get("payload"), {})
+        if not isinstance(payload_block, dict):
+            payload_block = {}
+        # 解法②延伸：事件 payload 里的按段拆问块（understanding_worker
+        # 按段补问落账）如实透出。无键/非 list → 如实 None，不伪造；
+        # 条目非 dict 剔除。meta 三键取自 payload 独立计数键，缺失给
+        # None 不编（不把缺失伪造成 0）。
+        segq_raw = payload_block.get("segment_questions")
+        segq_rows = (
+            [row for row in segq_raw if isinstance(row, dict)]
+            if isinstance(segq_raw, list)
+            else None
+        )
+        segq_meta = {
+            "skipped_segments": payload_block.get(
+                "segment_questions_skipped_segments"),
+            "total_segments": payload_block.get(
+                "segment_questions_total_segments"),
+            "unlabeled_frames": payload_block.get(
+                "segment_questions_unlabeled_frames"),
+        }
         return {
             "schema": ENTITY,
             "event_id": event_id,
-            "observations": observations,
-            "descriptions": descriptions,
             "camera": event["camera_id"],
             **_camera_view(state, event["camera_id"]),
             "t_start": event["t_start"],
@@ -1066,13 +1042,15 @@ def event_detail(state, event_id):
             "understanding": understanding,
             "recordings": recordings,
             "has_recording": bool(recordings),
+            "reread": payload_block.get("reread"),
+            "segment_questions": segq_rows,
+            "segment_questions_meta": segq_meta,
             "notifications": notifications,
             "pending": pending_state == "pending",
             "confirmed": pending_state == "confirmed",
             "delivered": bool(delivered) and pending_state != "confirmed",
             "notification_state": pending_state,
             "learning": learning,
-            "disabled": bool(_understanding_disabled(state) and latest is None),
             "source": "convergence",
             "debug": {
                 "event_id": event_id,
@@ -1489,14 +1467,10 @@ def open_data_dir(state):
     root = os.path.dirname(os.path.abspath(str(path))) if path else None
     if not root or not os.path.isdir(root):
         return {"ok": False, "reason": "data_dir_missing", "path": root}
-    try:
-        if os.name == "nt":
-            os.startfile(root)  # noqa: S606  (Windows 桌面客户端)
-        else:
-            return {"ok": False, "reason": "unsupported", "path": root}
-    except OSError:
-        return {"ok": False, "reason": "open_failed", "path": root}
-    return {"ok": True, "path": root}
+    from .platform import open_in_file_manager
+    result = dict(open_in_file_manager(root))
+    result.setdefault("path", root)
+    return result
 
 
 def ready_payload(state):
@@ -1557,9 +1531,9 @@ def _write_venue(path, venue):
       不该被悄悄取消原有关注项；
     - 已有标记的配置原样保留；
     - 这里**绝不**为新写出的配置补 generic 标记：那是"新建配置"的职责
-      （见 win11_setup.build_initial_venue），不是"保存"的职责。
+      （见 setup_wizard.build_initial_venue），不是"保存"的职责。
     """
-    from .win11_setup import write_config_atomic
+    from .setup_wizard import write_config_atomic
     from .config import validate_venue
     errors = validate_venue(venue)
     if errors:
@@ -1603,24 +1577,19 @@ def create_camera(state, payload):
                 if isinstance(item, dict)}
     camera_id = body.get("id") or _camera_id_from(name, existing)
     try:
-        from .win11_setup import _clean_source
+        from .setup_wizard import _clean_source
         cleaned = _clean_source(kind, source)
     except ValueError as exc:
         return {"ok": False, "reason": str(exc)}, 400
     if camera_id in existing:
         return {"ok": False, "reason": "camera_exists"}, 409
-    from .detector_factory import default_hybrid_detector_config
-    detector_cfg = (
-        {"engine": "none"} if body.get("detector_enabled") is False
-        else default_hybrid_detector_config()
-    )
     entry = {
         "id": camera_id,
         "name": name.strip()[:64],
         "enabled": True,
         "source": cleaned,
         "source_kind": kind,
-        "detector": detector_cfg,
+        "detector": {"engine": "none"},
         "record_enabled": body.get("record_enabled") is True,
         "grid": {"rows": 18, "cols": 22},
         "zones": [],
@@ -1660,24 +1629,10 @@ def update_camera(state, payload):
         target["enabled"] = bool(body.get("enabled"))
     if "record_enabled" in body:
         target["record_enabled"] = bool(body.get("record_enabled"))
-    if "detector_enabled" in body:
-        if bool(body.get("detector_enabled")):
-            from .detector_factory import default_hybrid_detector_config
-            cfg = default_hybrid_detector_config()
-            if cfg.get("engine") != "onnx":
-                return {"ok": False, "reason": "detector_model_missing"}, 400
-            target["detector"] = cfg
-        else:
-            target["detector"] = {"engine": "none"}
-    only_rename = ("name" in body and "enabled" not in body
-                   and "record_enabled" not in body
-                   and "detector_enabled" not in body)
     try:
         _write_venue(path, venue)
     except (ValueError, OSError) as exc:
         return {"ok": False, "reason": str(exc)[:200]}, 400
-    if only_rename:
-        return {"ok": True, "restart_required": False, "applied_live": True}, 200
     return {"ok": True, "restart_required": True}, 200
 
 
@@ -1824,28 +1779,6 @@ def _unified_retention(events_cfg, recording_cfg, primary):
     return days, not configured
 
 
-def _cleanup_retention_days(venue):
-    """立即清理读的保留期：与保存同一来源，旧位置只做兜底。
-
-    顺序与 config.effective_retention_days 一致：场所录像保留期
-    （venue.recording.retention_days）优先；老配置可能只写了旧的事件保留期
-    （venue.events.retention_days），那里才回退。保存时旧字段已被归一清掉，
-    若这里只读旧字段，保存后立即清理会误报 retention_not_set。
-
-    新位置写了 0 也按新位置算（0 的语义是"不清理"），不再回退到旧值。
-    返回 None 表示没有任何可用的保留期配置。
-    """
-    recording_cfg = venue.get("recording") \
-        if isinstance(venue.get("recording"), dict) else {}
-    events_cfg = venue.get("events") if isinstance(venue.get("events"), dict) \
-        else {}
-    for value in (recording_cfg.get("retention_days"),
-                  events_cfg.get("retention_days")):
-        if _number_configured(value):
-            return value
-    return None
-
-
 def _data_dir(state):
     """数据目录：优先事件库所在目录，其次配置文件目录；都没有返回空。"""
     for attr in ("convergence_db", "config_path"):
@@ -1891,7 +1824,6 @@ def settings_view(state):
                      if isinstance(venue.get("recording"), dict) else {})
     notify_cfg = venue.get("notify") if isinstance(venue.get("notify"), dict) else {}
     l3 = venue.get("l3") if isinstance(venue.get("l3"), dict) else {}
-    l2_cfg = venue.get("l2") if isinstance(venue.get("l2"), dict) else {}
     try:
         from .cloud_presets import VERIFIED_AT
     except Exception:  # noqa: BLE001
@@ -1901,13 +1833,6 @@ def settings_view(state):
         events_cfg, recording_cfg, primary)
     cap_gb = primary.get("record_cap_gb")
     cap_default = cap_gb is None
-    policy = l3.get("policy") if isinstance(l3.get("policy"), dict) else {}
-    reqs = policy.get("requirements") if isinstance(policy.get("requirements"), list) else []
-    try:
-        onset_frames = int(l3.get("onset_frames") or 3)
-    except (TypeError, ValueError):
-        onset_frames = 3
-    from . import win11_autostart, win11_toast
     return {
         "schema": ENTITY,
         "config_available": bool(venue),
@@ -1923,59 +1848,19 @@ def settings_view(state):
         },
         "notify": {
             "push": notify_cfg.get("push") or "auto",
-            "desktop": bool(notify_cfg.get("desktop") is True),
-            "desktop_supported": win11_toast.is_supported(),
             "webhook": bool((notify_cfg.get("webhook") or {}).get("url")),
             "mqtt": bool((notify_cfg.get("mqtt") or {}).get("host")),
-        },
-        "general": {
-            "autostart": win11_autostart.is_enabled(),
-            "autostart_supported": win11_autostart.is_supported(),
-        },
-        "events": {
-            "merge_mode": str(events_cfg.get("merge_mode") or _merge_mode(state) or "auto").strip().lower(),
-            "merge_gap_s": float(events_cfg.get("merge_gap_s") or 15.0),
-            "quiesce_s": float(events_cfg.get("quiesce_s") or max(
-                30.0, float(events_cfg.get("merge_gap_s") or 15.0) + 15.0)),
-        },
-        "l2": {
-            "enabled": l2_cfg.get("enabled") is True,
-            "backend": str(l2_cfg.get("backend") or "unlimited-svg").lower(),
-            # 三选项与 L3 同构；未显式给 provider 时按有无地址推断，
-            # 老配置照常可读。
-            "provider": str(l2_cfg.get("provider") or "").lower(),
-            "base_url": l2_cfg.get("base_url") or "",
-            "model": l2_cfg.get("model") or "baidu/Unlimited-SVG",
-            "model_path": l2_cfg.get("model_path") or "",
-            "output_mode": str(l2_cfg.get("output_mode") or "both").lower(),
-            # 与 L3 的 key_saved 同义：档案里只留引用名，密钥在本机密钥存储。
-            "key_saved": bool(l2_cfg.get("api_key_ref")
-                               or l2_cfg.get("key_env")),
         },
         "understanding": {
             "mode": ("cloud" if l3.get("provider") == "cloud"
                      else "local" if l3.get("enabled") else "off"),
             "provider": l3.get("provider"),
             "provider_verified_at": VERIFIED_AT,
-            "base_url": l3.get("base_url"),
             "model": l3.get("model"),
-            "model_path": l3.get("model_path") or "",
             "consent": bool(l3.get("image_upload_consent")),
             "key_saved": bool(l3.get("api_key_ref") or l3.get("key_env")),
             "hour_limit": l3.get("cloud_max_calls_per_hour"),
             "day_limit": l3.get("cloud_max_calls_per_day"),
-            # 界面可配的高级项：缺省值即"保持既有行为"，所以给具体值而不是 null。
-            "protocol": l3.get("protocol") or "openai",
-            "max_attempts": l3.get("max_attempts") or 1,
-            "retry_after_cap": l3.get("retry_after_cap") or 30.0,
-            "channel": l3.get("channel") or "transformers",
-            "dtype": l3.get("dtype") or "float32",
-            "onset_frames": onset_frames,
-            "policy": {
-                "role": policy.get("role") or "generic",
-                "venue_note": policy.get("venue_note") or "",
-                "requirements": [str(item) for item in reqs],
-            },
         },
         "cameras": [{"id": item.get("id"),
                      "name": item.get("name") or _friendly_camera_id(
@@ -1992,31 +1877,13 @@ def save_settings(state, payload):
     只写白名单字段；写入前做整份档案校验，任何一项不合法就整份拒绝
     （不做"部分保存"——那会让用户以为全存上了）。
     """
+    path, venue = _load_venue_for_write(state)
+    if venue is None:
+        return {"ok": False, "reason": "config_unavailable"}, 400
     body = payload if isinstance(payload, dict) else {}
     storage = body.get("storage") if isinstance(body.get("storage"), dict) else {}
     notify = body.get("notify") if isinstance(body.get("notify"), dict) else {}
-    general = body.get("general") if isinstance(body.get("general"), dict) else {}
-    events_in = body.get("events") if isinstance(body.get("events"), dict) else {}
-    l2_in = body.get("l2") if isinstance(body.get("l2"), dict) else {}
-    autostart_applied = None
-    if "autostart" in general:
-        from . import win11_autostart
-        res = win11_autostart.set_enabled(bool(general.get("autostart")))
-        if not res.get("ok"):
-            return {"ok": False, "reason": res.get("reason") or "autostart_failed"}, 400
-        autostart_applied = bool(res.get("enabled"))
-    path, venue = _load_venue_for_write(state)
-    if venue is None:
-        if autostart_applied is not None and not storage and not notify:
-            return {"ok": True, "restart_required": False, "applied_live": True}, 200
-        return {"ok": False, "reason": "config_unavailable"}, 400
     changed = False
-    storage_changed = False
-    new_push = None
-    new_desktop = None
-    new_merge_gap = None
-    new_quiesce = None
-    new_merge_mode = None
     # 唯一保留期：事件与录像共用。旧字段名仍然接受，但都写同一个值。
     retention_key = next((key for key in (
         "retention_days", "event_retention_days", "record_retention_days")
@@ -2040,7 +1907,6 @@ def save_settings(state, payload):
                 item.pop("record_retention_days", None)
                 item.pop("event_retention_days", None)
         changed = True
-        storage_changed = True
     if "record_enabled" in storage or "record_cap_gb" in storage:
         target = None
         for item in venue.get("cameras") or []:
@@ -2059,7 +1925,6 @@ def save_settings(state, payload):
             if enabled and not _recording_root_of(recording):
                 recording["storage_root"] = default_recording_root(state)
             changed = True
-            storage_changed = True
         if "record_cap_gb" in storage:
             value = storage.get("record_cap_gb")
             if value in (None, ""):
@@ -2070,142 +1935,19 @@ def save_settings(state, payload):
             else:
                 target["record_cap_gb"] = float(value)
             changed = True
-            storage_changed = True
     if "push" in notify:
         value = str(notify.get("push"))
         if value not in ("auto", "all", "objects", "rules"):
             return {"ok": False, "reason": "invalid_push"}, 400
         venue.setdefault("notify", {})["push"] = value
         changed = True
-        new_push = value
-    if "desktop" in notify:
-        val = notify.get("desktop")
-        if type(val) is not bool:
-            return {"ok": False, "reason": "invalid_desktop"}, 400
-        venue.setdefault("notify", {})["desktop"] = val
-        changed = True
-        new_desktop = val
-    if "merge_gap_s" in events_in or "quiesce_s" in events_in or "merge_mode" in events_in:
-        ev_section = venue.setdefault("events", {})
-        if "merge_mode" in events_in:
-            raw_mode = str(events_in.get("merge_mode") or "").strip().lower()
-            if raw_mode not in ("auto", "rule", "off"):
-                return {"ok": False, "reason": "invalid_merge_mode"}, 400
-            new_merge_mode = raw_mode
-            ev_section["merge_mode"] = new_merge_mode
-            changed = True
-        if "merge_gap_s" in events_in:
-            raw_mg = events_in.get("merge_gap_s")
-            if isinstance(raw_mg, bool) or not isinstance(raw_mg, (int, float)) \
-                    or not (5 <= float(raw_mg) <= 1800):
-                return {"ok": False, "reason": "invalid_merge_gap"}, 400
-            new_merge_gap = float(raw_mg)
-            ev_section["merge_gap_s"] = new_merge_gap
-            changed = True
-        if "quiesce_s" in events_in:
-            raw_qs = events_in.get("quiesce_s")
-            if isinstance(raw_qs, bool) or not isinstance(raw_qs, (int, float)) \
-                    or not (5 <= float(raw_qs) <= 3600):
-                return {"ok": False, "reason": "invalid_quiesce"}, 400
-            new_quiesce = float(raw_qs)
-            ev_section["quiesce_s"] = new_quiesce
-            changed = True
-        elif new_merge_gap is not None:
-            new_quiesce = max(new_merge_gap + 30.0, round(new_merge_gap * 1.25))
-            ev_section["quiesce_s"] = new_quiesce
-    l2_disabled_live = False
-    if l2_in:
-        l2_sec = venue.setdefault("l2", {})
-        if "enabled" in l2_in:
-            if type(l2_in["enabled"]) is not bool:
-                return {"ok": False, "reason": "invalid_l2_enabled"}, 400
-            l2_sec["enabled"] = l2_in["enabled"]
-            l2_disabled_live = l2_in["enabled"] is False
-            changed = True
-        if "backend" in l2_in:
-            l2_sec["backend"] = str(l2_in.get("backend") or "unlimited-svg").strip().lower()
-            changed = True
-        else:
-            l2_sec.setdefault("backend", "unlimited-svg")
-        if "output_mode" in l2_in:
-            mode = str(l2_in.get("output_mode") or "both").strip().lower()
-            if mode not in ("structured", "rendered", "both"):
-                return {"ok": False, "reason": "invalid_l2_output_mode"}, 400
-            l2_sec["output_mode"] = mode
-            changed = True
-        if "provider" in l2_in:
-            pv = str(l2_in.get("provider") or "").strip().lower()
-            if pv not in ("", "cloud", "local", "off"):
-                return {"ok": False, "reason": "invalid_l2_provider"}, 400
-            if pv:
-                l2_sec["provider"] = pv
-            else:
-                l2_sec.pop("provider", None)
-            changed = True
-        for key in ("base_url", "model", "model_path"):
-            if key in l2_in:
-                val = str(l2_in.get(key) or "").strip()
-                if val:
-                    l2_sec[key] = val
-                else:
-                    l2_sec.pop(key, None)
-                changed = True
-        # 云端 L2 的密钥与 L3 同一套做法：只把**引用名**写进档案，
-        # 密钥本体进本机密钥存储。没有这一步，云端模型配了也用不了——
-        # 用户手里没 key，界面上却没地方填。
-        raw_l2_key = l2_in.get("api_key")
-        if isinstance(raw_l2_key, str) and raw_l2_key.strip():
-            _cams = [c for c in (venue.get("cameras") or ())
-                     if isinstance(c, dict) and c.get("id")]
-            _cid = str(_cams[0]["id"]) if _cams else "default"
-            ref = "l2-%s" % (_cid,)
-            from .secrets import set_secret
-            if not set_secret(ref, raw_l2_key.strip()):
-                return {"ok": False, "reason": "l2_key_save_failed"}, 400
-            l2_sec["api_key_ref"] = ref
-            changed = True
-        if l2_sec.get("enabled") is True:
-            venue.setdefault("enhancement", {})["enabled"] = True
-    if not changed and autostart_applied is not None:
-        return {"ok": True, "restart_required": False, "applied_live": True}, 200
     if not changed:
         return {"ok": False, "reason": "nothing_to_save"}, 400
     try:
         _write_venue(path, venue)
     except (ValueError, OSError) as exc:
         return {"ok": False, "reason": str(exc)[:200]}, 400
-    runtime = getattr(state, "runtime", None)
-    apply_fn = getattr(runtime, "apply_runtime_settings", None)
-    if (not storage_changed
-            and not l2_in
-            and (new_push is not None or new_desktop is not None
-                 or new_merge_gap is not None or new_quiesce is not None
-                 or new_merge_mode is not None)
-            and callable(apply_fn)):
-        try:
-            apply_fn(push_policy=new_push, desktop_notify=new_desktop,
-                     merge_gap_s=new_merge_gap, quiesce_s=new_quiesce,
-                     merge_mode=new_merge_mode)
-            return {"ok": True, "restart_required": False, "applied_live": True}, 200
-        except Exception:  # noqa: BLE001
-            pass
-    if (l2_disabled_live and not storage_changed
-            and list(l2_in.keys()) == ["enabled"]):
-        enh = getattr(getattr(runtime, "understanding", None), "enhancement", None)
-        if enh is not None:
-            enh.l2_runner = None
-        return {"ok": True, "restart_required": False, "applied_live": True}, 200
     return {"ok": True, "restart_required": True}, 200
-
-
-def send_test_notification(state):
-    """发送一条 Win11 测试桌面通知。"""
-    from . import win11_toast
-    res = win11_toast.send_toast(
-        "语义摄像头 · 测试通知",
-        "桌面通知已接通，有重要变化时会在这里提醒你。",
-    )
-    return (res, 200) if res.get("ok") else (res, 400)
 
 
 def rules_view(state):
@@ -2335,18 +2077,17 @@ def cleanup_storage(state, payload):
     只删「已闭合且结束早于保留期」的事件；保留天数缺失或为 0 时不清理
     （0 在配置里的语义就是"不清理"，这里保持一致）。预览与执行返回同一
     口径的条数，确认框里显示的就是将要删除的数量。
-
-    保留期读**同一个**字段（venue.recording.retention_days）：保存设置把它
-    写在这里并清掉旧字段，清理若只读旧字段，保存后立即清理会误报
-    retention_not_set。旧配置只有 events.retention_days 时按它兜底。
     """
     body = payload if isinstance(payload, dict) else {}
     confirm = body.get("confirm") is True
     path, venue = _load_venue_for_write(state)
     if venue is None:
         return {"ok": False, "reason": "config_unavailable", "events": 0}, 400
-    retention = _cleanup_retention_days(venue)
-    if retention is None or float(retention) <= 0:
+    events_cfg = venue.get("events") if isinstance(venue.get("events"), dict) \
+        else {}
+    retention = events_cfg.get("retention_days")
+    if not isinstance(retention, (int, float)) or isinstance(retention, bool) \
+            or retention <= 0:
         return {"ok": False, "reason": "retention_not_set", "events": 0}, 400
     cutoff = time.time() - float(retention) * 86400.0
     store = _store(state)
@@ -2388,19 +2129,3 @@ def confirm_cleanup(state, payload):
     if not accepted:
         return {"ok": False, "reason": "confirmation_invalid"}, 409
     return {"ok": True, "confirmed": True}, 200
-
-
-def restart_service(state):
-    """触发进程内分析服务重建与重启，让新配置立即生效。"""
-    restart_fn = getattr(state, "restart_runtime", None)
-    if not callable(restart_fn):
-        return {"ok": False, "reason": "restart_unavailable"}, 503
-    try:
-        res = restart_fn()
-    except Exception as exc:  # noqa: BLE001
-        return {"ok": False, "reason": str(exc)[:200] or "restart_failed"}, 400
-    if isinstance(res, dict) and res.get("ok"):
-        return res, 200
-    if isinstance(res, dict):
-        return res, 400
-    return {"ok": False, "reason": "restart_failed"}, 400

@@ -173,7 +173,7 @@ def test_switch_off_does_not_attempt_even_with_populated_cache():
 
 def test_cache_reuse_switch_governs_construction(tmp_path):
     """生产开关 _cache_reuse_switch：新配置默认关、旧配置默认开、显式覆盖。"""
-    from scam.win11_convergence import _cache_reuse_switch
+    from scam.nvr_runtime import _cache_reuse_switch
     # 新配置默认关闭 → 不构造缓存 → _habituation_hit 不尝试
     assert _cache_reuse_switch({}, {"policy_defaults": "generic"}) is False
     # 旧配置默认开启
@@ -323,4 +323,5 @@ def test_can_reuse_not_weakened():
     assert can_reuse({}) is False
     assert can_reuse({"fact_signature": "a"}, signature="b") is False
     assert can_reuse({"fact_signature": "a"}, signature="a") is True
+
 

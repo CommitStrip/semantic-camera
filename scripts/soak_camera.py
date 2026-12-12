@@ -54,7 +54,7 @@ def run_camera_soak(*, camera_cfg, seconds=300.0, sample_s=30.0,
     _ensure_path()
     import threading
     import tempfile
-    from scam.win11_convergence import ConvergenceRuntime
+    from scam.nvr_runtime import ConvergenceRuntime
 
     work = Path(work_dir) if work_dir else Path(
         tempfile.mkdtemp(prefix="scam-camsoak-"))

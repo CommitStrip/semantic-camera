@@ -9,12 +9,11 @@
 .rail a{width:60px;height:56px;border-radius:var(--r-lg);display:flex;
   flex-direction:column;align-items:center;justify-content:center;gap:3px;
   color:var(--text-2);text-decoration:none;font-size:11px;line-height:14px;
-  font-weight:500;position:relative;transition:background 130ms var(--ease),
-  color 130ms var(--ease),box-shadow 130ms var(--ease)}
+  position:relative;transition:background 120ms var(--ease),
+  color 120ms var(--ease)}
 .rail a .i{width:20px;height:20px}
 .rail a:hover{background:var(--surface-1);color:var(--text-1)}
-.rail a.on{background:var(--surface-2);color:var(--text-1);
-  box-shadow:var(--shadow-card)}
+.rail a.on{background:var(--surface-2);color:var(--text-1)}
 .rail a.on::before{content:"";position:absolute;left:-6px;top:18px;width:3px;
   height:20px;border-radius:2px;background:var(--accent)}
 .rail a.on .i{color:var(--accent-text)}
@@ -49,26 +48,21 @@
 .search{width:100%;height:36px;display:flex;align-items:center;gap:8px;
   padding:0 10px 0 12px;background:var(--surface-1);
   border:1px solid var(--stroke-2);border-radius:var(--r-md);
-  color:var(--text-3);font-size:13px;margin:0;min-width:0;cursor:text;
-  transition:border-color 130ms var(--ease),box-shadow 130ms var(--ease)}
-.search:hover{border-color:var(--stroke-3)}
-.search:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+  color:var(--text-3);font-size:13px;margin:0;min-width:0;cursor:text}
+.search:focus-within{border-color:var(--stroke-3)}
 .search input{flex:1;min-width:0;border:0;background:none;outline:none;
   font-size:13px;color:var(--text-1)}
 .search input::placeholder{color:var(--text-3)}
 .search .kbd{margin-left:auto}
 .kbd{font-size:11px;line-height:18px;padding:0 6px;border-radius:4px;
   border:1px solid var(--stroke-2);color:var(--text-3);white-space:nowrap;
-  font-family:'Segoe UI',var(--font)}
+  font-family:var(--font)}
 
 .status-pill{display:flex;align-items:center;gap:8px;height:32px;
   padding:0 12px;border-radius:16px;background:var(--surface-1);
   border:1px solid var(--stroke-1);font-size:13px;color:var(--text-2);
-  white-space:nowrap;flex:none;box-shadow:var(--shadow-card);
-  transition:background 130ms var(--ease),border-color 130ms var(--ease),
-  color 130ms var(--ease)}
-.status-pill:hover{background:var(--surface-2);border-color:var(--stroke-2);
-  color:var(--text-1)}
+  white-space:nowrap;flex:none}
+.status-pill:hover{background:var(--surface-2);color:var(--text-1)}
 
 .badge-count{position:absolute;top:4px;right:3px;min-width:16px;height:16px;
   padding:0 4px;border-radius:8px;background:var(--danger);color:#fff;
@@ -98,11 +92,7 @@
 
 /* ---- 右侧抽屉 ---- */
 .scrim{position:fixed;inset:0;background:var(--scrim);z-index:70;
-  animation:fade 200ms var(--ease);
-  /* 背景模糊：弹窗后的内容虚化，视线聚焦到确认事项上。
-     backdrop-filter 由合成器处理，不参与重排；模糊半径保持 4px，
-     在低配机器上开销可忽略。 */
-  backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px)}
+  animation:fade 200ms var(--ease)}
 @keyframes fade{from{opacity:0}to{opacity:1}}
 .drawer{position:fixed;top:0;right:0;bottom:0;width:480px;max-width:92vw;
   background:var(--bg-app);border-left:1px solid var(--stroke-2);z-index:71;
@@ -161,23 +151,10 @@
 .split.events{grid-template-columns:500px minmax(0,1fr)}
 .split.playback{grid-template-columns:minmax(0,1fr) 360px}
 .split.home{grid-template-columns:minmax(0,1fr) 352px;gap:20px;height:100%}
-/* 设置与高级共用一套分栏：此前各有一套（200/28 与 188/24），
-   两页之间切换时侧栏宽度会跳一下，看起来像换了壳。 */
 .split.settings{grid-template-columns:200px minmax(0,1fr);gap:28px;
   padding-top:0}
-
-/* 内容区顶部的二级标签（高级内部的「运行 / 记录」等分组切换）。
-   用下划线指示选中，与侧栏的整块高亮区分层级，不抢一级导航的视觉重量。 */
-.tabs{display:flex;flex-wrap:wrap;align-items:center;gap:2px;
-  border-bottom:1px solid var(--stroke-1);margin-bottom:16px}
-.tabs>button{position:relative;display:inline-flex;align-items:center;
-  gap:6px;height:34px;padding:0 10px;border:0;background:none;
-  color:var(--text-2);font-size:13px;cursor:pointer;
-  border-radius:var(--r-sm) var(--r-sm) 0 0}
-.tabs>button:hover{color:var(--text-1);background:var(--surface-2)}
-.tabs>button.on{color:var(--text-1)}
-.tabs>button.on::after{content:'';position:absolute;left:8px;right:8px;
-  bottom:-1px;height:2px;background:var(--accent);border-radius:1px}
+.split.advanced{grid-template-columns:188px minmax(0,1fr);gap:24px;
+  padding-top:0}
 
 @media (max-width:1359px){
   .split.home{grid-template-columns:minmax(0,1fr) 320px}
@@ -191,13 +168,11 @@
 .subnav{display:flex;flex-direction:column;gap:2px;align-content:start}
 .subnav .g{font-size:12px;color:var(--text-3);padding:4px 10px 6px}
 .subnav a,.subnav button{height:36px;display:flex;align-items:center;gap:10px;
-  padding:0 12px;border-radius:var(--r-md);font-size:13px;color:var(--text-2);
-  position:relative;text-align:left;background:none;border:0;width:100%;
-  transition:background 120ms var(--ease),color 120ms var(--ease)}
+  padding:0 10px;border-radius:var(--r-md);font-size:13px;color:var(--text-2);
+  position:relative;text-align:left;background:none;border:0;width:100%}
 .subnav a:hover,.subnav button:hover{background:var(--surface-1);
   color:var(--text-1)}
-.subnav a.on,.subnav button.on{background:var(--surface-2);color:var(--text-1);
-  font-weight:500;box-shadow:var(--shadow-card)}
+.subnav a.on,.subnav button.on{background:var(--surface-2);color:var(--text-1)}
 .subnav a.on::before,.subnav button.on::before{content:"";position:absolute;
   left:0;top:9px;bottom:9px;width:3px;border-radius:2px;
   background:var(--accent)}

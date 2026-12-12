@@ -7,7 +7,7 @@ import sys
 
 import pytest
 
-import scam.win11_convergence as conv
+import scam.nvr_runtime as conv
 
 
 def _venue(tmp_path, **extra):

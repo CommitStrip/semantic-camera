@@ -72,8 +72,7 @@ export const APP_STATES = {
   stale: { tone: 'warn', label: 'state.app.allNormal' },
   disk_full: { tone: 'danger', label: 'state.app.diskFull' },
   restart_required: { tone: 'neutral', label: 'state.app.allNormal' },
-  // 没有相机时说"全部正常"是假信息：一台都没配，谈不上正不正常。
-  unconfigured: { tone: 'neutral', label: 'state.app.noCamera' },
+  unconfigured: { tone: 'neutral', label: 'state.app.allNormal' },
   ok: { tone: 'ok', label: 'state.app.allNormal' },
 };
 
@@ -97,13 +96,13 @@ export function eventStatusOf(event) {
   if (pending) return 'pending';
   if (confirmed) return 'confirmed';
   if (text) return 'described';
-  if (row.disabled === true) return 'disabled';
   if (row.state === 'open') {
     return row.queued === true ? 'queued' : 'analyzing';
   }
   const state = String(understanding.state || '');
   const reason = String(understanding.reason || '');
   if (state === 'described') return 'described';
+  if (row.disabled === true) return 'disabled';
   if (reason === 'skip' || reason.indexOf('skip') === 0 || reason === 'partial') {
     return 'partial';
   }
@@ -127,9 +126,6 @@ function firstDescription(row) {
   if (typeof row.text === 'string' && row.text.trim()) return row.text;
   if (typeof row.description === 'string' && row.description.trim()) {
     return row.description;
-  }
-  if (row.analysis && typeof row.analysis.text === 'string' && row.analysis.text.trim()) {
-    return row.analysis.text;
   }
   const descriptions = row.descriptions;
   if (Array.isArray(descriptions) && descriptions.length) {
@@ -224,16 +220,9 @@ export function statusPill(input) {
     };
   }
   if (total > 0) {
-    // 全部到位时也要给出**具体台数**，而不是一句"全部正常"。
-    // 用户需要一眼确认"我现在到底有几路在值守"——只说"正常"，
-    // 就还得点开弹层才知道是 1 路还是 8 路。
-    return {
-      key: 'ok',
-      tone: 'ok',
-      text: t('state.app.onlineCount', { online, total }),
-    };
+    return { key: 'ok', tone: 'ok', text: t('state.app.allNormal') };
   }
-  return { key: 'unconfigured', tone: 'neutral', text: t('state.app.noCamera') };
+  return { key: 'unconfigured', tone: 'neutral', text: t('state.app.allNormal') };
 }
 
 /** 跳过原因 → 一句话；未知原因返回 null（界面不编造解释）。 */

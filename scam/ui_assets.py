@@ -67,18 +67,9 @@ _index_cache = {"key": None, "body": None}
 
 
 def ui_root():
-    """返回前端资源根目录；打包后指向 ``_MEIPASS/scam/ui``。"""
-    import sys
-    frozen = getattr(sys, "_MEIPASS", None)
-    candidates = []
-    if frozen:
-        candidates.append(os.path.join(frozen, "scam", "ui"))
+    """返回前端资源根目录（仓库内 ``scam/ui``）。"""
     here = os.path.dirname(os.path.abspath(__file__))
-    candidates.append(os.path.join(here, "ui"))
-    for candidate in candidates:
-        if os.path.isdir(candidate):
-            return candidate
-    return candidates[-1]
+    return os.path.join(here, "ui")
 
 
 def _within(root, path):

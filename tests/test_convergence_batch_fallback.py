@@ -9,7 +9,7 @@ import pytest
 
 from scam.convergence_detection import CameraDetection
 from scam.observation import Observation
-from scam.win11_convergence import ConvergenceRuntime
+from scam.nvr_runtime import ConvergenceRuntime
 
 
 class OneShotAdapter:

@@ -156,7 +156,7 @@ def playback_page(edge_browser, tmp_path):
     venue = tmp_path / "venue.json"
     venue.write_text(json.dumps({
         "version": "0.4", "policy_defaults": "generic",
-        "venue": "win11-workstation", "l3": {"enabled": False},
+        "venue": "workstation", "l3": {"enabled": False},
         "cameras": [{"id": "ph", "name": "回放验证", "enabled": True,
                      "source": str(media), "source_kind": "file",
                      "detector": {"engine": "none"},
@@ -288,7 +288,7 @@ def test_no_recording_day_shows_all_day_empty(edge_browser, tmp_path_factory):
     venue = base / "venue.json"
     venue.write_text(json.dumps({
         "version": "0.4", "policy_defaults": "generic",
-        "venue": "win11-workstation", "l3": {"enabled": False},
+        "venue": "workstation", "l3": {"enabled": False},
         "cameras": [{"id": "ph", "name": "无录像", "enabled": True,
                      "source": str(media), "source_kind": "file",
                      "detector": {"engine": "none"},

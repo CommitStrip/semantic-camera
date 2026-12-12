@@ -101,7 +101,7 @@ class _HandlerProbe(WorkbenchHandler):
 
 
 def _get_detail(state, event_id):
-    handler = _HandlerProbe("GET", "/api/event-facts/" + event_id, state)
+    handler = _HandlerProbe("GET", "/api/v2/events/" + event_id, state)
     handler.do_GET()
     return handler.status, handler.body_json()
 

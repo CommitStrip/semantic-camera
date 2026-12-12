@@ -11,8 +11,6 @@ import {
   emptyState, loadingState, errorState,
 } from '../components/empty-state.js';
 import { toast } from '../components/toast.js';
-import { copyDiagnostics } from '../components/topbar.js';
-import { openDataDir } from '../lib/datadir.js';
 import { cloudErrorText } from '../lib/cloud.js';
 import {
   bytes, count, milliseconds, secondsUnit, dateLabel, clock,
@@ -29,8 +27,7 @@ const GROUPS = [
     ['tasks', 'navTasks', 'history'],
     ['audit', 'navAudit', 'scroll-text'],
     ['debug', 'navDebug', 'bug'],
-    // 旧版数据页已移除：这个产品从未上线过旧版，界面里列"旧版记录"
-    // 只会让人以为存在历史包袱。后端接口保留给排查用，界面不再暴露。
+    ['legacy', 'navLegacy', 'database'],
   ] },
 ];
 
@@ -50,50 +47,27 @@ function groupOf(key) {
   return GROUPS[0];
 }
 
-/**
- * 高级内部的下一级切换：横向标签，放在内容区顶部。
- *
- * 不再是第二套侧栏——侧栏已经是设置那一份，「运行 / 记录」是「高级」
- * 下面的层级，用标签表达层级关系，而不是把整个侧栏换掉。
- */
-function groupTabs(current) {
-  const tabs = h('div.tabs.adv-tabs', { 'data-testid': 'advanced-nav' });
-  GROUPS.forEach((group, idx) => {
-    if (idx > 0) {
-      tabs.appendChild(h('span', {
-        style: { width: '1px', height: '16px', background: 'var(--border-subtle)',
-          margin: '0 4px', alignSelf: 'center' },
-      }));
-    }
+function subnav(current) {
+  const nav = h('nav.subnav', { 'data-testid': 'advanced-nav' });
+  for (const group of GROUPS) {
+    nav.appendChild(h('div.g', { text: t(`advanced.${group.label}`) }));
     for (const [key, labelKey, iconName] of group.items) {
-      tabs.appendChild(h('button', {
+      nav.appendChild(h('button', {
         type: 'button',
         class: key === current ? 'on' : null,
         'data-testid': `advanced-nav-${key}`,
         onclick: () => ctxRef.navigate(`#/advanced/${key}`),
-      }, icon(iconName, 'sm'), h('span', { text: t(`advanced.${labelKey}`) })));
+      }, icon(iconName, 'sm'), h('span', { text: t(`advanced.${labelKey}`) }),
+      h('span.spacer')));
     }
-  });
-  return tabs;
+  }
+  return nav;
 }
 
-/**
- * 页面顶部的说明条。诊断动作放在这里而不是顶栏：
- * 顶栏是全局三列结构（标题/搜索/状态），不该因为进了高级页就多一排按钮；
- * 这两个动作只对高级页有意义，就放在高级页的内容区。
- */
 function noteBar() {
   return h('div.note', null, icon('info', 'sm'),
     h('span', { text: t('advanced.note') }),
     h('span.spacer'),
-    h('button.link', {
-      type: 'button', 'data-testid': 'copy-diagnostics',
-      onclick: () => copyDiagnostics(),
-    }, icon('copy', 'sm'), t('advanced.copyDiagnostics')),
-    h('button.link', {
-      type: 'button', 'data-testid': 'open-data-dir-top',
-      onclick: () => openDataDir(),
-    }, icon('folder-open', 'sm'), t('advanced.openDataDir')),
     h('span.faint', { text: t('advanced.shortcut') }));
 }
 
@@ -173,6 +147,10 @@ function statusSection() {
     }, t('cloud.goSettings'))));
   }
   wrap.appendChild(section);
+  // 运行状态页同时给出处理流程、模型表与能力清单（效果图 05 同页）。
+  wrap.appendChild(pipelineSection({ embedded: true }));
+  wrap.appendChild(modelsSection({ embedded: true }));
+  wrap.appendChild(capabilitiesSection({ embedded: true }));
   return wrap;
 }
 
@@ -266,49 +244,23 @@ function modelsSection({ embedded = false } = {}) {
       onclick: () => ctxRef.navigate('#/settings/understanding'),
     }, t('advanced.modelsChange'), icon('chevron-right', 'sm'))));
   const card = h('div.card.table-scroll', { role: 'region', tabindex: '0' });
-  const scanHost = h('div');
-  // 一次加载同时渲染"已登记表"与"扫描块"：采用/取消登记后两处必须同步，
-  // 否则用户点了采用，上面的表还是旧的，要重进页面才看得到。
-  const reload = (payload) => {
-    renderRegistered(card, payload);
-    renderScanned(scanHost, payload);
-  };
-  // 内层 reload 只"画"，不重新请求；采用成功、扫描失败重试必须走 modelsSection.reload()，
-  // 否则拿到的是空 payload，已登记表会被画成"没有模型"、扫描块整块卸掉。
-  modelsSection.reload = () => api.models().then(reload).catch(() => {
-    // 读失败只影响本块，不把整页打空
-    card.replaceChildren(emptyState({
-      icon: 'cpu', title: t('advanced.modelsEmpty'),
-      testid: 'models-empty',
-    }));
-  });
-  modelsSection.reload();
-  section.appendChild(card);
-  section.appendChild(scanHost);
-  wrap.appendChild(section);
-  return wrap;
-}
-
-function renderRegistered(card, payload) {
-  const models = ((payload && payload.models) || [])
-    .filter((m) => m && (m.installed === true || m.selected === true || m.location === 'cloud'));
-  if (!models.length) {
-    card.replaceChildren(emptyState({
-      icon: 'cpu', title: t('advanced.modelsEmpty'),
-      testid: 'models-empty',
-    }));
-    return;
-  }
-  const table = h('table');
-  table.appendChild(h('tr', null,
-    h('th', { text: t('advanced.colPurpose') }),
-    h('th', { text: t('advanced.colModel') }),
-    h('th', { text: t('advanced.colLocation') }),
-    h('th', { text: t('advanced.colState') }),
-    h('th.r', { text: t('advanced.colCalls') }),
-    h('th.r', { text: t('advanced.colLatency') }),
-    h('th.r', { text: t('advanced.colAction') })));
-  {
+  api.models().then((payload) => {
+    const models = (payload && payload.models) || [];
+    if (!models.length) {
+      card.replaceChildren(emptyState({
+        icon: 'cpu', title: t('advanced.modelsEmpty'),
+        testid: 'models-empty',
+      }));
+      return;
+    }
+    const table = h('table');
+    table.appendChild(h('tr', null,
+      h('th', { text: t('advanced.colPurpose') }),
+      h('th', { text: t('advanced.colModel') }),
+      h('th', { text: t('advanced.colLocation') }),
+      h('th', { text: t('advanced.colState') }),
+      h('th.r', { text: t('advanced.colCalls') }),
+      h('th.r', { text: t('advanced.colLatency') })));
     for (const model of models) {
       const stateKey = model.installed ? 'ok' : 'neutral';
       table.appendChild(h('tr', null,
@@ -322,114 +274,18 @@ function renderRegistered(card, payload) {
         h('td.r.num', { text: model.calls === undefined
           ? t('common.notMeasured') : String(model.calls) }),
         h('td.r.num', { text: model.latency_ms === undefined
-          ? t('common.notMeasured') : milliseconds(model.latency_ms) }),
-        h('td.r', null, dropCell(model))));
+          ? t('common.notMeasured') : milliseconds(model.latency_ms) })));
     }
-  }
-  card.replaceChildren(table);
-}
-
-/**
- * 已登记表里的"取消登记"动作。
- *
- * 只对**本机登记**的模型出现（云端的 model_path 为空，清单里的内置模型
- * 也不该被注销）。注销只改登记簿，模型文件留在原处——所以要配一句
- * 明确的确认文案，别让用户以为删了文件。
- */
-function dropCell(model) {
-  if (!model || !model.model_path) return null;
-  const button = h('button.btn.sm.danger', {
-    type: 'button',
-    'data-testid': 'registered-model-drop',
-    onclick: () => {
-      if (!window.confirm(t('advanced.localDropConfirm'))) return;
-      button.disabled = true;
-      api.dropLocalModel(model.name).then(() => {
-        toast(t('advanced.localDropDone'), { tone: 'ok' });
-        if (typeof modelsSection.reload === 'function') modelsSection.reload();
-      }).catch((error) => {
-        button.disabled = false;
-        // tone 用 danger：toast 只认 ok/danger/warn，与设置页其它失败一致
-        toast(t('advanced.localDropFailed') + '：'
-          + ((error && error.message) || ''), { tone: 'danger' });
-      });
-    },
-  }, t('advanced.localDrop'));
-  return button;
-}
-
-/**
- * 本机已发现但未登记的模型。
- *
- * 为什么需要这块：扫描只回答"本机有什么"，采用与否必须由用户点头——
- * 自动登记等于替用户决定用哪个模型，出错时无法追责。所以这里只提供
- * 明确的"采用"动作，并且把"跳过了哪些目录、为什么"如实显示出来。
- */
-function renderScanned(host, payload) {
-  const scanned = (payload && payload.local_scanned) || {};
-  const items = scanned.models || [];
-  const skipped = scanned.skipped || [];
-  // 没有未登记模型时整块不渲染：留一张空卡片只会把运行状态总览拉长。
-  // 扫描本身失败要**看得见**（否则用户以为"本机没有模型"），所以错误态保留。
-  if (!items.length && !scanned.error) {
-    host.replaceChildren();
-    return;
-  }
-  if (scanned.error) {
-    // 扫描失败走同页现成的错误态（图标/标题/说明/重试），
-    // 与已登记表读失败、整页读失败保持同一形态，不自造一行灰字。
-    host.replaceChildren(errorState({
-      title: t('advanced.localScanError'),
-      detail: t('advanced.localScanErrorHint'),
-      testid: 'local-scan-error',
-      onRetry: () => { if (typeof modelsSection.reload === 'function') modelsSection.reload(); },
+    card.replaceChildren(table);
+  }).catch(() => {
+    card.replaceChildren(emptyState({
+      icon: 'cpu', title: t('advanced.modelsEmpty'),
+      testid: 'models-empty',
     }));
-    return;
-  }
-  const block = h('div.card.local-scan', { 'data-testid': 'local-scan-block' });
-  block.appendChild(h('div.sec-h', null,
-    h('h2', { text: t('advanced.localScanTitle') }),
-    h('span.spacer'),
-    skipped.length
-      ? h('span.meta', { text: t('advanced.localScanSkipped', { n: skipped.length }) })
-      : null));
-  block.appendChild(h('p.faint.local-scan-note', { text: t('advanced.localScanNote') }));
-  const table = h('table');
-  table.appendChild(h('tr', null,
-    h('th', { text: t('advanced.colModel') }),
-    h('th', { text: t('advanced.localScanType') }),
-    h('th', { text: t('advanced.localScanPath') }),
-    h('th.r', { text: t('advanced.colAction') })));
-  for (const item of items) {
-    const name = item.name || '';
-    const path = item.path || '';
-    const button = h('button.btn.sm', {
-      type: 'button',
-      'data-testid': 'local-scan-adopt',
-      onclick: () => {
-        button.disabled = true;
-        api.adoptLocalModel(name, path).then(() => {
-          toast(t('advanced.localScanAdopted'), { tone: 'ok' });
-          // 上下两表一起刷新：只刷下面会让"采用成功了但上面没变"看起来像失败。
-          // 走 modelsSection.reload()：先请求 /api/models 再同时刷两表。
-          // 用内层 reload() 会把已登记表画成"没有模型"、扫描块整段消失。
-          if (typeof modelsSection.reload === 'function') modelsSection.reload();
-        }).catch((error) => {
-          button.disabled = false;
-          // 后端会说明原因（不是可用模型目录 / 同名冲突）
-          toast(t('advanced.localScanFailed') + '：'
-            + ((error && error.message) || ''), { tone: 'danger' });
-        });
-      },
-    }, t('advanced.localScanAdopt'));
-    table.appendChild(h('tr', null,
-      h('td.mono', { text: name }),
-      h('td', { text: item.model_type || t('advanced.localScanTypeUnknown') }),
-      h('td.mono', { text: path }),
-      h('td.r', null, button)));
-  }
-  block.appendChild(table);
-  host.replaceChildren(block);
+  });
+  section.appendChild(card);
+  wrap.appendChild(section);
+  return wrap;
 }
 
 function capabilitiesSection({ embedded = false } = {}) {
@@ -629,8 +485,43 @@ function debugSection() {
   return wrap;
 }
 
-// 旧版数据页已整体移除：这个产品从未上线过旧版，界面上列"旧版记录"
-// 只会让人以为存在历史包袱。后端接口保留给排查用，界面不再暴露。
+function legacySection() {
+  const wrap = h('div.adv');
+  wrap.appendChild(noteBar());
+  const section = h('section');
+  section.appendChild(h('div.sec-h', null,
+    h('h2', { text: t('advanced.legacyTitle') }),
+    h('span.meta', { text: t('advanced.legacyNote') })));
+  const grid = h('div.legacy-grid');
+  section.appendChild(grid);
+  const card = (title, value, detail) => h('div.card.legacy-card', null,
+    h('div.t', { text: title }),
+    h('div.n', { text: value === null || value === undefined
+      ? t('common.dash') : String(value) }),
+    h('div.d', { text: detail }));
+  api.legacyReview().then((payload) => {
+    grid.appendChild(card(t('advanced.legacyReview'),
+      (payload && payload.segments || []).length,
+      t('advanced.legacyNote')));
+  }).catch(() => {
+    grid.appendChild(card(t('advanced.legacyReview'), null, t('common.unavailable')));
+  });
+  api.legacyPatterns().then((payload) => {
+    const list = (payload && (payload.patterns || payload.entries)) || [];
+    grid.appendChild(card(t('advanced.legacyPatterns'), list.length,
+      t('advanced.legacyNote')));
+  }).catch(() => {
+    grid.appendChild(card(t('advanced.legacyPatterns'), null, t('common.unavailable')));
+  });
+  api.legacyEvents().then((payload) => {
+    grid.appendChild(card(t('advanced.legacyEvents'),
+      (payload && payload.events || []).length, t('advanced.legacyNote')));
+  }).catch(() => {
+    grid.appendChild(card(t('advanced.legacyEvents'), null, t('common.unavailable')));
+  });
+  wrap.appendChild(section);
+  return wrap;
+}
 
 const RENDERERS = {
   status: statusSection,
@@ -640,7 +531,7 @@ const RENDERERS = {
   tasks: tasksSection,
   audit: auditSection,
   debug: debugSection,
-
+  legacy: legacySection,
 };
 
 export async function mount(view, ctx) {
@@ -649,15 +540,8 @@ export async function mount(view, ctx) {
   const seq = mountSeq;
   view.classList.remove('flush');
   const key = RENDERERS[ctx.route.id] ? ctx.route.id : 'status';
-  // 复用设置壳：同一个 .split.settings + 同一份 sectionNav（「高级」选中）。
-  // 此前这里自建 .split.advanced 与另一套侧栏，点进高级后大导航仍高亮
-  // 「设置」、中间却换了壳，看起来像两个产品。
-  // 动态导入：settings.js 与 main.js 互相引用，顶层静态导入会构成循环，
-  // 模块求值顺序一变整张图都加载失败（表现为整页白屏）。
-  const { sectionNav } = await import('./settings.js');
-  const split = h('div.split.settings');
-  split.appendChild(sectionNav('advanced', { advanced: true,
-    navigate: (target) => ctx.navigate(target) }));
+  const split = h('div.split.advanced');
+  split.appendChild(subnav(key));
   hostRef = h('div', { id: 'advanced-body', 'data-ready': 'loading' });
   hostRef.appendChild(loadingState({ testid: 'advanced-loading' }));
   split.appendChild(hostRef);
@@ -689,8 +573,7 @@ export async function mount(view, ctx) {
     setReady(body, 'error');
     return null;
   }
-  // 标签在内容区顶部，与设置页的分区导航形成"一级侧栏 / 二级标签"的层级。
-  body.replaceChildren(groupTabs(key), RENDERERS[key]());
+  body.replaceChildren(RENDERERS[key]());
   setReady(body, 'ready');
   return null;
 }

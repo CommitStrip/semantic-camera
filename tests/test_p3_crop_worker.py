@@ -13,7 +13,7 @@ from scam.observation import Observation
 from scam.p3_crop_stage import crop_stage
 from scam.p3_pipeline import EnhancementPipeline
 from scam.understanding_worker import UnderstandingWorker
-from scam.win11_l2_contract import L2Budget, RelationCandidate, Uncertainty
+from scam.l2_contract import L2Budget, RelationCandidate, Uncertainty
 
 
 class Provider:

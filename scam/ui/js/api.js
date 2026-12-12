@@ -92,8 +92,6 @@ export const api = {
     request('/api/setup/open-folder', {
       method: 'POST', body: {}, headers: setupHeaders(),
     }),
-  setupLocalEngines: () =>
-    request('/api/setup/local-engines', { headers: setupHeaders() }),
 
   // ---- 就绪与运行状态 ----
   ready: () => request('/api/ready'),
@@ -123,10 +121,10 @@ export const api = {
 
   // ---- 事件 ----
   // 统一走 v2（新库优先）：字段与前端一致，旧库自动回退。
-  events: (params) => request(`/api/event-facts${query(params)}`),
+  events: (params) => request(`/api/v2/events${query(params)}`),
 
   eventDetail: (id) =>
-    request(`/api/event-facts/${encodeURIComponent(id)}`),
+    request(`/api/v2/events/${encodeURIComponent(id)}`),
 
   search: (params) => request(`/api/convergence/search${query(params)}`),
 
@@ -136,15 +134,15 @@ export const api = {
   convergenceDetail: (id) =>
     request(`/api/convergence/events/${encodeURIComponent(id)}`),
 
-  notifications: (params) => request(`/api/notifications${query(params)}`),
+  notifications: (params) => request(`/api/v2/notifications${query(params)}`),
 
   ackNotification: (id) =>
-    request('/api/notifications/ack', {
+    request('/api/v2/notifications/ack', {
       method: 'POST', body: { notification_id: id },
     }),
 
   confirmNotification: (id) =>
-    request('/api/notifications/user-confirm', {
+    request('/api/v2/notifications/user-confirm', {
       method: 'POST', body: { notification_id: id },
     }),
 
@@ -152,7 +150,7 @@ export const api = {
     request('/api/convergence/descriptions/confirm', { method: 'POST', body }),
 
   feedback: (body) =>
-    request('/api/event-facts/feedback', { method: 'POST', body }),
+    request('/api/v2/events/feedback', { method: 'POST', body }),
 
   // ---- 今日摘要与画面 ----
   summary: (params) => request(`/api/summary/today${query(params)}`),
@@ -179,16 +177,6 @@ export const api = {
   // ---- 设置 ----
   models: () => request('/api/models'),
 
-  // 本机已下载但未登记的模型：采用（写登记簿）与取消登记。
-  // 只改登记簿，不搬文件、不删文件。
-  adoptLocalModel: (name, path, note) => request('/api/models/local/adopt', {
-    method: 'POST', body: { name, path, note },
-  }),
-
-  dropLocalModel: (name) => request('/api/models/local/drop', {
-    method: 'POST', body: { name },
-  }),
-
   reportsDaily: (params) => request(`/api/reports/daily${query(params)}`),
 
   layerMetrics: () => request('/api/stats/layers'),
@@ -204,7 +192,11 @@ export const api = {
 
   openDataDir: () => request('/api/ui/open-data-dir', { method: 'POST', body: {} }),
 
-  // 旧版数据接口已从界面移除（产品从未上线过旧版）。
+  legacyReview: () => request('/api/review'),
+
+  legacyPatterns: () => request('/api/patterns'),
+
+  legacyEvents: () => request('/api/events'),
 
   // ---- 设置 / 规则（写操作） ----
   settings: () => request('/api/ui/settings'),
@@ -236,12 +228,6 @@ export const api = {
   testCamera: (body, options) =>
     request('/api/ui/cameras/test', { method: 'POST', body,
       signal: options && options.signal }),
-  localEngines: () => request('/api/local-engines'),
-  testNotify: () =>
-    request('/api/ui/notify/test', { method: 'POST', body: {} }),
-
-  restartService: () =>
-    request('/api/ui/restart', { method: 'POST', body: {} }),
 
   createCamera: (body) =>
     request('/api/ui/cameras/create', { method: 'POST', body }),

@@ -33,7 +33,5 @@ def test_ci_installs_and_imports_local_model_deps():
     ci = (_ROOT / ".github" / "workflows" / "ci.yml") \
         .read_text(encoding="utf-8")
     assert "torchvision" in ci, "CI 须安装 torchvision（CPU 轮）"
-    # CI 只有一个 Windows job（Python 3.10/3.12 矩阵），依赖导入自检做一次即覆盖
-    # 两个版本；断言改为"至少一处"，避免强行造第二个 job 只为满足计数。
-    assert ci.count("torchvision.transforms") >= 1, \
-        "CI 须做本地模型依赖导入自检"
+    assert ci.count("torchvision.transforms") >= 2, \
+        "两个 CI 任务都须做本地模型依赖导入自检"

@@ -1,9 +1,19 @@
 """p3_l2_relsgg.py —— RelateAnything（relsgg）真实 L2 推理适配器。
 
-与既有 `win11_l2_backend.RelateAnythingAdapter` 的区别：
+与既有 `l2_backend.RelateAnythingAdapter` 的区别：
 - 那个适配器假设 repo+checkpoint 的旧式加载；
-- 本模块直接用 `relsgg.RelateAnything.from_pretrained`（HF Hub），
+- 本模块按 `repo_id` 定位 HF 快照加载模型（离线优先，必要时才下载），
   并把 `predict` 的三元组输出转成契约里的 `RelationCandidate`。
+
+加载路径（任何路径都不调用 `relsgg.RelateAnything.from_pretrained`：
+它内部 snapshot_download 不带 cache_dir，且会把额外 kw 转发给
+`from_checkpoint` 引发 TypeError）：
+- 默认 `allow_download=False`：离线路径，只读本地快照
+  （`_local_snapshot_path`，不联网），再走
+  `RelateAnything.from_checkpoint`；
+- 显式 `allow_download=True`：同样先找本地快照，找不到才
+  `snapshot_download(repo_id, cache_dir=hf_cache_dir())`（缓存落点与
+  拉取/加载合同同源），拿到快照后仍走 `from_checkpoint`。
 
 纪律：
 - 模型缺失/加载失败抛 `L2Unavailable`，**不返回空列表冒充“没有关系”**；
@@ -15,6 +25,8 @@ from __future__ import annotations
 
 import os
 import sys
+
+from .model_fetch import hf_cache_dir
 
 #: httpx 解析 NO_PROXY 里的 [::1] 会崩（ValueError: ':1]'），
 #: 因此在导入任何网络库前规范化。
@@ -82,13 +94,19 @@ def _local_snapshot_path(repo_id):
     默认会联网，且它把多余 kw 转发给 `from_checkpoint`（后者不认
     `local_files_only`，于是 TypeError）。所以离线路径不能走它——
     必须先自己定位本地快照，再直接 `from_checkpoint`。
+
+    缓存落点与 model_fetch.pull 同源（hf_cache_dir）：Linux 未设覆盖
+    变量时查 models_root()/hf-cache，不落 ~/.cache/huggingface。
     """
     try:
         from huggingface_hub import snapshot_download
     except Exception:  # noqa: BLE001
         return None
+    cache_dir = hf_cache_dir()
     try:
-        return snapshot_download(repo_id, local_files_only=True)
+        return snapshot_download(
+            repo_id, local_files_only=True,
+            cache_dir=str(cache_dir) if cache_dir else None)
     except Exception:  # noqa: BLE001
         return None
 
@@ -112,6 +130,52 @@ def _load_model_offline(RelateAnything, repo_id, predicates, device):
             "load_failed:" + type(exc).__name__ + ":"
             + str(exc)[:120]) from None
 
+
+def _load_model_download(RelateAnything, repo_id, predicates, device):
+    """显式允许下载时的加载路径：自取快照，仍走离线同形 from_checkpoint。
+
+    为什么也不走 from_pretrained：它内部 snapshot_download 不带
+    cache_dir（会落 ~/.cache/huggingface，违背"落点由 WorkingDirectory
+    决定"的部署合同），且它把多余 kw 转发给 from_checkpoint（后者不认，
+    会 TypeError）。所以这里先复用本地快照；没有才用
+    snapshot_download 自取，cache_dir 仍由 hf_cache_dir 决定；拿到
+    快照目录后与禁止下载路径完全同形地检查 model.pth 并直连
+    from_checkpoint —— 任何路径都绝不调用 from_pretrained。
+    """
+    local = _local_snapshot_path(repo_id)
+    if not local:
+        try:
+            from huggingface_hub import snapshot_download
+        except ImportError as exc:
+            raise L2Unavailable(
+                "load_failed:no_snapshot:" + str(repo_id)[:80]
+                + "（本地无快照，且缺 huggingface_hub 依赖无法下载；"
+                  "可 pip install huggingface_hub 或预置模型缓存）") from None
+        cache_dir = hf_cache_dir()
+        try:
+            local = snapshot_download(
+                repo_id, cache_dir=str(cache_dir) if cache_dir else None)
+        except Exception as exc:  # noqa: BLE001 - 上游异常类型不稳定
+            raise L2Unavailable(
+                "load_failed:download:" + type(exc).__name__ + ":"
+                + str(exc)[:120]) from None
+        if not local:
+            raise L2Unavailable(
+                "load_failed:download:" + str(repo_id)[:80]
+                + "（下载未返回快照目录）")
+    ckpt = os.path.join(local, "model.pth")
+    if not os.path.isfile(ckpt):
+        raise L2Unavailable(
+            "load_failed:no_checkpoint:" + str(repo_id)[:80])
+    try:
+        return RelateAnything.from_checkpoint(
+            ckpt, predicates=predicates, device=device)
+    except Exception as exc:  # noqa: BLE001
+        raise L2Unavailable(
+            "load_failed:" + type(exc).__name__ + ":"
+            + str(exc)[:120]) from None
+
+
 def load_model(*, repo_id="maelic/relsgg-vits16plus", device="cpu",
                predicates=None, repo_path=None, allow_download=False):
     """加载模型；失败抛 L2Unavailable（附原因）。
@@ -123,17 +187,19 @@ def load_model(*, repo_id="maelic/relsgg-vits16plus", device="cpu",
     （默认联网），再把多余 kw 转发给 from_checkpoint（不认
     local_files_only，会 TypeError）。所以离线时自己定位快照再直连
     from_checkpoint —— 任何失败都不重试联网（第 23 轮修复）。
+
+    allow_download=True（显式开启）时同样不走 from_pretrained：先复用
+    本地快照，没有才用 snapshot_download 自取快照——cache_dir 仍由
+    hf_cache_dir 决定（未设覆盖变量时落 models/hf-cache，任一
+    显式覆盖变量设置时交上游默认），且不带 local_files_only /
+    ignore_patterns 等其他 kw；拿到快照后与离线路径完全同形地检查
+    model.pth 并直连 from_checkpoint。缺 huggingface_hub 或下载失败
+    一律抛 L2Unavailable，绝不回退 from_pretrained。
     """
     RelateAnything = _load_relsgg(repo_path=repo_path)
     if not allow_download:
         return _load_model_offline(RelateAnything, repo_id, predicates, device)
-    try:
-        return RelateAnything.from_pretrained(
-            repo_id, predicates=predicates, device=device)
-    except Exception as exc:  # noqa: BLE001
-        raise L2Unavailable(
-            "load_failed:" + type(exc).__name__ + ":"
-            + str(exc)[:120]) from None
+    return _load_model_download(RelateAnything, repo_id, predicates, device)
 
 
 #: relsgg 默认把三元组格式化成

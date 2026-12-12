@@ -56,7 +56,7 @@ def test_manual_error_copy_exists():
 
 def test_handoff_state_exposes_ready_and_url():
     """后端 /api/setup/handoff 必须同时给出 ready 与 url。"""
-    py_src = open(os.path.join(ROOT, "scam", "win11_setup.py"),
+    py_src = open(os.path.join(ROOT, "scam", "setup_wizard.py"),
                   encoding="utf-8").read()
     i = py_src.index("def _handoff_state(self):")
     body = py_src[i:i + 400]

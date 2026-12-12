@@ -1,4 +1,4 @@
-"""Win11 hardening contracts; all writable state belongs to tmp_path."""
+"""Backend hardening contracts; all writable state belongs to tmp_path."""
 import json
 import os
 from pathlib import Path
@@ -52,8 +52,6 @@ sys.stdin.readline()
 s.server_close()
 '''
     with socket.socket() as occupied:
-        if sys.platform == 'win32':
-            occupied.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
         try:
             occupied.bind(('127.0.0.1', 8600))
         except OSError:
@@ -123,35 +121,6 @@ def test_recorder_tcp_and_watchdog(tmp_path):
             thread.join(2)
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Windows Job Object')
-def test_job_kills_child_after_parent_killed(tmp_path):
-    import psutil
-    code = '''
-from scam.process_job import spawn_managed
-import sys, time
-p=spawn_managed([sys.executable, '-c', 'import time; time.sleep(90)'])
-print(p.pid, flush=True)
-time.sleep(90)
-'''
-    parent = subprocess.Popen([sys.executable, '-c', code], stdout=subprocess.PIPE,
-                              stderr=subprocess.PIPE, text=True, encoding='utf-8',
-                              errors='replace', env=_utf8_env())
-    child = None
-    try:
-        child_pid = int(parent.stdout.readline())
-        child = psutil.Process(child_pid)
-        parent.kill()
-        parent.wait(10)
-        child.wait(10)
-        assert not psutil.pid_exists(child_pid)
-    finally:
-        if parent.poll() is None:
-            parent.kill()
-            parent.wait()
-        if child is not None and child.is_running():
-            child.kill()
-
-
 def test_bounded_caches():
     from scam.bounded_cache import LRUCounter
     cache = LRUCounter(2)
@@ -160,18 +129,6 @@ def test_bounded_caches():
     assert cache.get('a') == 1
     cache['c'] = 1
     assert list(cache) == ['a', 'c']
-    text = Path('scam/frame_ring.py').read_text(encoding='utf-8')
-    assert 'deque(maxlen=' in text
-
-
-def test_bundle_ffmpeg_priority(tmp_path, monkeypatch):
-    from scam.platform import find_ffmpeg
-    (tmp_path/'bin').mkdir()
-    exe = tmp_path/'bin/ffmpeg.exe'
-    exe.write_bytes(b'fixture')
-    monkeypatch.setattr(sys, '_MEIPASS', str(tmp_path), raising=False)
-    assert find_ffmpeg() == str(exe)
-    assert not Path('build/win11/语义摄像头.spec').exists()
 
 
 def test_ready_checks(tmp_path, monkeypatch):
@@ -200,11 +157,10 @@ def test_camera_probe_deadline():
         release.set()
 
 
-@pytest.mark.parametrize('module,function', [('win11_launcher', 'main'), ('win11', 'main'),
-                          ('win11_desktop', 'desktop_main'), ('win11_convergence', 'main')])
+@pytest.mark.parametrize('module,function', [('nvr_runtime', 'main')])
 def test_all_entries_reject_second_process(tmp_path, module, function):
     from scam.instance_lock import InstanceLock, write_runtime
-    env = dict(os.environ, LOCALAPPDATA=str(tmp_path), PYTHONUTF8='1', PYTHONIOENCODING='utf-8')
+    env = dict(os.environ, PYTHONUTF8='1', PYTHONIOENCODING='utf-8')
     env['PYTHONUTF8'] = '1'
     root = tmp_path/'semantic-camera'
     with InstanceLock(root):
@@ -235,34 +191,6 @@ def test_ready_http_checks(tmp_path):
         worker.join(5)
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Windows process cleanup')
-def test_cleanup_real_orphan_ffmpeg(tmp_path):
-    import psutil
-    from scam.platform import find_ffmpeg
-    from scam.process_job import cleanup_orphan_ffmpeg
-    ffmpeg = find_ffmpeg()
-    if not ffmpeg:
-        pytest.skip('ffmpeg not installed')
-    args = [ffmpeg, '-nostdin', '-loglevel', 'error', '-re', '-f', 'lavfi', '-i',
-            'color=size=16x16:rate=1', '-c:v', 'mpeg4', '-f', 'mp4', str(tmp_path/'orphan.mp4')]
-    code = ('import subprocess,sys,json; '
-            'p=subprocess.Popen(json.loads(sys.argv[1]), stdin=subprocess.DEVNULL, '
-            'stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); print(p.pid)')
-    parent = subprocess.run([sys.executable, '-c', code, json.dumps(args)],
-                            capture_output=True, text=True, encoding='utf-8',
-                            errors='replace', env=_utf8_env(), timeout=10)
-    assert parent.returncode == 0
-    child = psutil.Process(int(parent.stdout.strip()))
-    try:
-        assert cleanup_orphan_ffmpeg(tmp_path/'other') == 0
-        assert child.is_running()
-        assert cleanup_orphan_ffmpeg(tmp_path) == 1
-        child.wait(5)
-    finally:
-        if child.is_running():
-            child.kill()
-
-
 def test_port_errors_are_chinese_and_bounded(tmp_path):
     from scam.instance_lock import bind_workbench
     for code, hint in [(10013, '访问被系统拒绝'), (10048, '占用')]:
@@ -277,20 +205,3 @@ def test_port_errors_are_chinese_and_bounded(tmp_path):
         assert attempted == list(range(8600, 8620))
 
 
-def test_windows_cleanup_dependency_is_declared():
-    import tomllib
-    project = tomllib.loads(Path('pyproject.toml').read_text(encoding='utf-8'))
-    assert any(dep.startswith('psutil') and 'win32' in dep
-               for dep in project['project']['dependencies'])
-
-
-def test_builder_bundles_ffmpeg_without_upx(tmp_path, monkeypatch):
-    import runpy
-    import shutil
-    exe = tmp_path/'ffmpeg.exe'
-    exe.write_bytes(b'fixture')
-    monkeypatch.setattr(shutil, 'which', lambda name: str(exe))
-    builder = runpy.run_path('packaging/build_win11_full_backend.py')
-    command = builder['argv']('sideload', tmp_path/'dist', tmp_path/'work', tmp_path/'spec')
-    assert '--noupx' in command
-    assert command[command.index('--add-binary')+1] == str(exe)+os.pathsep+'bin'

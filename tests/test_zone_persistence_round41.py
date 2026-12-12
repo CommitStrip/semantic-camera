@@ -1,7 +1,7 @@
 """第 41 轮：区域保存/恢复一致性、清空语义、网格校验。
 
 三个缺陷：
-1. 工作台写 event_db，启动恢复读 WIN11_WORKSTATION.default_db() —— 保存的
+1. 工作台写 event_db，启动恢复读旧默认库（家目录落点）—— 保存的
    区域读不回来，检测器按档案旧区域运行。
 2. _merge_saved_zones 只在 saved 非空时覆盖 —— 用户清空后重启又被档案旧区域
    填回，旧规则继续触发。
@@ -16,7 +16,7 @@ import sqlite3
 
 import pytest
 
-from scam import win11_convergence as wc
+from scam import nvr_runtime as wc
 from scam.convergence_detection import CameraDetection
 from scam.db import init_schema
 from scam.server import WorkbenchState
@@ -29,7 +29,7 @@ ZONE_PROFILE = [{"id": "profile", "cells": [100, 101]}]
 def _venue(rows=18, cols=22, zones=None):
     return {
         "version": "0.3", "policy_defaults": "generic",
-        "venue": "win11-workstation", "l3": {"enabled": False},
+        "venue": "linux-nvr", "l3": {"enabled": False},
         "recording": {"enabled": False},
         "cameras": [{
             "id": "cam-a", "name": "A", "enabled": True,

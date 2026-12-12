@@ -1,6 +1,6 @@
 """图片读写必须支持含中文的部署路径。
 
-背景：OpenCV 的 imwrite/imread 在 Windows 上走 ANSI 接口，路径含中文时
+背景：OpenCV 的 imwrite/imread 走窄字符 ANSI 路径接口，路径含中文时
 imwrite 返回 False 且不落盘、imread 返回 None，都不抛异常。实测部署目录
 就在中文路径下，于是证据帧永远存不下来、回看永远空白，而日志只有一句
 write_failed。这里把这条行为锁住，防止有人改回 cv2.imwrite。

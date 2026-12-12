@@ -24,7 +24,7 @@ from scam.recompute import apply, plan, render_text  # noqa: E402
 def _build_provider(venue_path):
     """复用生产同一条理解通道，不另造模型装配。"""
     from scam.config import load_venue
-    from scam.win11_convergence import _build_local_backend
+    from scam.nvr_runtime import _build_local_backend
 
     venue = load_venue(venue_path)
     l3_cfg = (venue or {}).get("l3") or {}

@@ -11,7 +11,7 @@ import time
 
 
 def _runtime(tmp_path, baseline_db=None):
-    from scam.win11_convergence import build_runtime
+    from scam.nvr_runtime import build_runtime
     venue = {
         "version": "0.3",
         "cameras": [{"id": "cam1", "enabled": True, "source": "missing.mp4",

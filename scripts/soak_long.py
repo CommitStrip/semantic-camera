@@ -68,7 +68,7 @@ def _slope(points):
 def run(source, *, model_path=None, seconds=3600.0, conf=0.20,
         sample_every=60.0, l3=True):
     _ensure_path()
-    from scam.win11_convergence import build_runtime
+    from scam.nvr_runtime import build_runtime
 
     work = Path(tempfile.mkdtemp(prefix="scam-soak-long-"))
     db = work / "events.db"

@@ -13,14 +13,13 @@
 - 接口响应、日志、异常文本**绝不带出密钥值**。
 
 诚实说明：
-Windows 密钥使用当前用户 DPAPI 加密；同一用户权限下的进程仍可解密。
+密钥以明文 JSON 落盘，仅靠文件权限（0600）保护；本机同权限进程仍可读取。
+历史遗留的 DPAPI 密文条目（``dpapi:`` 前缀）在本机不可解密，
+读取时一律按不可用**丢弃**，绝不当明文返回。
 """
 
 from __future__ import annotations
 
-import base64
-import ctypes
-import ctypes.wintypes
 import json
 import os
 import re
@@ -33,110 +32,9 @@ _NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 #: 密钥值长度上限（防止把整段文件粘进来）。
 _MAX_LEN = 4096
 
-#: Windows DPAPI 密文前缀（区分已加密条目与旧版明文条目）。
+#: 遗留 DPAPI 密文前缀。读到带前缀的条目视为不可用并丢弃，
+#: 绝不解码为明文返回；写入侧也绝不把明文标注成该前缀。
 _DPAPI_PREFIX = "dpapi:"
-_CRYPTPROTECT_UI_FORBIDDEN = 0x01
-
-
-class _DataBlob(ctypes.Structure):
-    _fields_ = [
-        ("cbData", ctypes.wintypes.DWORD),
-        ("pbData", ctypes.POINTER(ctypes.c_char)),
-    ]
-
-
-def _dpapi_encrypt(plaintext: str) -> str:
-    """使用 Windows DPAPI 加密当前用户密钥，返回 `dpapi:<base64>`。"""
-    raw = plaintext.encode("utf-8")
-    if os.name != "nt" or not hasattr(ctypes, "windll"):
-        raise OSError('Windows DPAPI unavailable')
-    crypt32 = ctypes.windll.crypt32
-    kernel32 = ctypes.windll.kernel32
-    crypt32.CryptProtectData.argtypes = [
-        ctypes.POINTER(_DataBlob),
-        ctypes.c_wchar_p,
-        ctypes.POINTER(_DataBlob),
-        ctypes.c_void_p,
-        ctypes.c_void_p,
-        ctypes.wintypes.DWORD,
-        ctypes.POINTER(_DataBlob),
-    ]
-    crypt32.CryptProtectData.restype = ctypes.wintypes.BOOL
-    kernel32.LocalFree.argtypes = [ctypes.c_void_p]
-    kernel32.LocalFree.restype = ctypes.c_void_p
-
-    buf = ctypes.create_string_buffer(raw, len(raw))
-    blob_in = _DataBlob(len(raw), buf)
-    blob_out = _DataBlob()
-    ok = crypt32.CryptProtectData(
-        ctypes.byref(blob_in),
-        "semantic-camera-secret",
-        None,
-        None,
-        None,
-        _CRYPTPROTECT_UI_FORBIDDEN,
-        ctypes.byref(blob_out),
-    )
-    if not ok:
-        raise OSError("DPAPI CryptProtectData failed")
-    try:
-        cipher = ctypes.string_at(blob_out.pbData, blob_out.cbData)
-    finally:
-        if blob_out.pbData:
-            kernel32.LocalFree(ctypes.cast(blob_out.pbData, ctypes.c_void_p))
-    return _DPAPI_PREFIX + base64.b64encode(cipher).decode("ascii")
-
-
-def _dpapi_decrypt(token: str) -> str | None:
-    """解密 `dpapi:<base64>` 密文；解密失败返回 None。"""
-    if not isinstance(token, str) or not token.startswith(_DPAPI_PREFIX):
-        return None
-    try:
-        cipher = base64.b64decode(token[len(_DPAPI_PREFIX):], validate=True)
-    except Exception:  # noqa: BLE001
-        return None
-    if not cipher:
-        return None
-    if os.name != "nt" or not hasattr(ctypes, "windll"):
-        return None
-    crypt32 = ctypes.windll.crypt32
-    kernel32 = ctypes.windll.kernel32
-    crypt32.CryptUnprotectData.argtypes = [
-        ctypes.POINTER(_DataBlob),
-        ctypes.c_void_p,
-        ctypes.POINTER(_DataBlob),
-        ctypes.c_void_p,
-        ctypes.c_void_p,
-        ctypes.wintypes.DWORD,
-        ctypes.POINTER(_DataBlob),
-    ]
-    crypt32.CryptUnprotectData.restype = ctypes.wintypes.BOOL
-    kernel32.LocalFree.argtypes = [ctypes.c_void_p]
-    kernel32.LocalFree.restype = ctypes.c_void_p
-
-    buf = ctypes.create_string_buffer(cipher, len(cipher))
-    blob_in = _DataBlob(len(cipher), buf)
-    blob_out = _DataBlob()
-    ok = crypt32.CryptUnprotectData(
-        ctypes.byref(blob_in),
-        None,
-        None,
-        None,
-        None,
-        _CRYPTPROTECT_UI_FORBIDDEN,
-        ctypes.byref(blob_out),
-    )
-    if not ok:
-        return None
-    try:
-        raw = ctypes.string_at(blob_out.pbData, blob_out.cbData)
-    finally:
-        if blob_out.pbData:
-            kernel32.LocalFree(ctypes.cast(blob_out.pbData, ctypes.c_void_p))
-    try:
-        return raw.decode("utf-8")
-    except UnicodeDecodeError:
-        return None
 
 
 def validate_ref(name):
@@ -145,11 +43,11 @@ def validate_ref(name):
 
 
 def _secrets_dir():
-    """本机应用数据目录下的密钥目录；跟随 DSH/系统的应用数据位置。"""
-    base = os.environ.get("LOCALAPPDATA") or os.environ.get("APPDATA")
-    if not base:
-        base = str(Path.home() / ".local" / "share")
-    return Path(base) / "semantic-camera"
+    """密钥目录：与已接受存储合同同根（events-v3.db / scam.db 同在 ./storage/）。
+
+    绝不落用户家目录；相对路径由服务 WorkingDirectory 决定实际位置。
+    """
+    return Path("storage")
 
 
 def secrets_path():
@@ -169,49 +67,19 @@ def _load():
     if not isinstance(raw, dict):
         return {}
     out = {}
-    migrated = False
     for key, val in raw.items():
         if not isinstance(key, str) or not isinstance(val, str) or not val:
             continue
         if val.startswith(_DPAPI_PREFIX):
-            plain = _dpapi_decrypt(val)
-            if plain:
-                out[key] = plain
-        else:
-            out[key] = val
-            migrated = True
-    if migrated and out and os.name == 'nt':
-        try:
-            encrypted = dict(raw)
-            for key, val in raw.items():
-                if isinstance(val, str) and val and not val.startswith(_DPAPI_PREFIX):
-                    encrypted[key] = _dpapi_encrypt(val)
-            _write_encrypted(encrypted)
-        except OSError:
-            pass
+            # 遗留 DPAPI 密文不可解密：按不可用丢弃，绝不当明文返回。
+            continue
+        out[key] = val
     return out
 
 
 def _save(data):
-    """使用 Windows DPAPI 加密后原子写入，并尽量收紧权限。"""
-    if os.name != 'nt':
-        # Keep the existing fallback store behavior; never label base64 as DPAPI.
-        return _write_encrypted(data)
-    encrypted = {}
-    # Keep unreadable ciphertext: another user's DPAPI data must not be erased.
-    try:
-        previous = json.loads(secrets_path().read_text(encoding='utf-8'))
-        if isinstance(previous, dict):
-            encrypted.update({k: v for k, v in previous.items()
-                if isinstance(v, str) and v.startswith(_DPAPI_PREFIX)
-                and _dpapi_decrypt(v) is None})
-    except (OSError, ValueError):
-        pass
-    for key, val in data.items():
-        if not isinstance(val, str) or not val:
-            continue
-        encrypted[key] = _dpapi_encrypt(val)
-    _write_encrypted(encrypted)
+    """原子写入密钥存储（由 _write_encrypted 落盘并收紧权限）。"""
+    _write_encrypted(data)
 
 
 def _write_encrypted(encrypted):
@@ -220,8 +88,7 @@ def _write_encrypted(encrypted):
     text = json.dumps(encrypted, ensure_ascii=False, indent=2, sort_keys=True)
     write_text_atomic(path, text)
     try:
-        # POSIX 下 0600；Windows 上 os.chmod 只影响只读位，
-        # 真正的 ACL 收紧由系统默认的用户目录权限提供。
+        # 0600：仅文件属主可读写。
         os.chmod(to_long_path(path), stat.S_IRUSR | stat.S_IWUSR)
     except OSError:
         pass

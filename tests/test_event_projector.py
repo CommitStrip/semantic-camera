@@ -343,7 +343,7 @@ class TestGuardrails:
         with pytest.raises(TypeError):
             proj.observe({"kind": "change"})
 
-    def test_rejects_non_positive_windows(self, tmp_path):
+    def test_rejects_non_positive_time_window(self, tmp_path):
         with EventStore(tmp_path / "e.db") as store:
             with pytest.raises(ValueError):
                 EventProjector(store, merge_gap_s=0)

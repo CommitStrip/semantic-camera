@@ -1,15 +1,12 @@
-"""L2 执行器装配：默认关闭，显式开启必须真正创建执行器。
+"""默认配置下 L2 执行器装配：失败回归（先红后绿）。
 
-历史（第 20/23 轮）：新配置无 l2 段曾被当作"尝试装配"，验收要求是
-"默认配置必须真正创建执行器"。P81 减法 B 翻转了这条默认值——
-出厂配置显式写 l2.enabled=false，缺键也不装配——但**装配能力本身
-没有被弱化**：显式 enabled=true 仍然必须创建可调用执行器，
-且不能因为默认关闭就把 backend 校验、路径校验一起放宽。
+问题（本轮复核确认）：
+1. 新配置无 l2 段 -> decision=try，但 _build_l2_runner 因无 backend/
+   无 repo_path/checkpoint 直接返回 None -> 被记成 disabled/no_l2_runner。
+2. _l2_local_snapshot_exists 已定义但未接入装配路径。
+3. load_model 在 TypeError 后 pop(local_files_only) 再试 -> 可能联网。
 
-因此本文件现在的断言分两半：
-1. 默认/缺键/空段 -> 不装配（默认值，不是能力缺失）；
-2. 显式 enabled=true -> 真正创建执行器（能力仍在，覆盖 relsgg 与
-   legacy 两条后端、缺模型时加载期报 unavailable、禁止联网下载）。
+验收要求：默认配置必须真正创建执行器，不能只断言 decision。
 """
 
 from __future__ import annotations
@@ -26,36 +23,33 @@ def _venue(**extra):
     return v
 
 
-def test_default_config_does_not_assemble_runner():
-    """新配置没写 l2 段：不装配（出厂默认关闭）。"""
-    from scam.win11_convergence import _build_l2_runner
-    assert _build_l2_runner(_venue()) is None, (
-        '新配置缺 l2 段时不得默认装配 L2 执行器')
-
-
-def test_explicit_enable_creates_real_runner():
-    """显式 enabled=true 必须真正创建可调用执行器（能力未被默认值削弱）。"""
-    from scam.win11_convergence import _build_l2_runner
-    runner = _build_l2_runner(_venue(l2={'enabled': True}))
-    assert runner is not None, '显式开启必须装配 L2 执行器'
+def test_default_config_creates_real_runner():
+    from scam.nvr_runtime import _build_l2_runner
+    runner = _build_l2_runner(_venue())
+    assert runner is not None, '默认配置必须装配 L2 执行器'
     assert callable(runner), '必须是可调用执行器'
-    assert getattr(runner, 'backend_kind', None) == 'unlimited-svg', (
-        '未指定后端时走默认 unlimited-svg（L2 默认已从 relsgg 切换）')
 
 
-def test_empty_l2_section_does_not_assemble():
-    """空 l2 段等价于"没配"：不装配，而不是当成开启。"""
-    from scam.win11_convergence import _build_l2_runner
-    assert _build_l2_runner(_venue(l2={})) is None
+def test_default_runner_uses_relsgg_backend():
+    from scam.nvr_runtime import _build_l2_runner
+    runner = _build_l2_runner(_venue())
+    assert runner is not None
+    assert getattr(runner, 'backend_kind', None) == 'relsgg'
+
+
+def test_empty_l2_section_also_assembles():
+    from scam.nvr_runtime import _build_l2_runner
+    runner = _build_l2_runner(_venue(l2={}))
+    assert runner is not None
 
 
 def test_explicit_disable_still_returns_none():
-    from scam.win11_convergence import _build_l2_runner
+    from scam.nvr_runtime import _build_l2_runner
     assert _build_l2_runner(_venue(l2={'enabled': False})) is None
 
 
 def test_explicit_backend_preserved():
-    from scam.win11_convergence import _build_l2_runner
+    from scam.nvr_runtime import _build_l2_runner
     runner = _build_l2_runner(_venue(l2={'enabled': True,
                                        'backend': 'relsgg'}))
     assert runner is not None
@@ -63,7 +57,7 @@ def test_explicit_backend_preserved():
 
 
 def test_legacy_repo_path_config_not_hijacked():
-    from scam.win11_convergence import _build_l2_runner
+    from scam.nvr_runtime import _build_l2_runner
     runner = _build_l2_runner(_venue(l2={
         'enabled': True,
         'repo_path': '/nonexistent/repo',
@@ -72,7 +66,7 @@ def test_legacy_repo_path_config_not_hijacked():
 
 
 def test_missing_model_runner_raises_unavailable():
-    from scam.win11_convergence import _build_l2_runner
+    from scam.nvr_runtime import _build_l2_runner
     runner = _build_l2_runner(_venue(l2={
         'enabled': True,
         'repo_id': 'nonexistent/fake-xyz',

@@ -20,7 +20,7 @@ import pytest
 
 def test_legacy_config_without_role_keeps_guard():
     """旧配置没写 role：必须仍是 guard，不能静默变 generic。"""
-    from scam.win11_convergence import _build_policy_config
+    from scam.nvr_runtime import _build_policy_config
     legacy_l3 = {"enabled": True, "provider": "local"}
     venue = {"version": "0.3", "l3": legacy_l3}
     cfg = _build_policy_config(legacy_l3, venue)
@@ -30,7 +30,7 @@ def test_legacy_config_without_role_keeps_guard():
 
 def test_legacy_config_emits_explicit_notice():
     """旧配置沿用 guard 时必须有明确提示，不能悄悄发生。"""
-    from scam.win11_convergence import _build_policy_config
+    from scam.nvr_runtime import _build_policy_config
     legacy_l3 = {"enabled": True}
     venue = {"version": "0.3", "l3": legacy_l3}
     cfg = _build_policy_config(legacy_l3, venue)
@@ -47,7 +47,7 @@ def test_new_config_role_template_off_by_default():
     之前是「默认 generic（中性模板）」，现在默认不注入角色模板，
     产出纯事实描述；用户可显式打开。
     """
-    from scam.win11_convergence import _build_policy_config
+    from scam.nvr_runtime import _build_policy_config
     l3 = {"enabled": True, "policy": {}}
     venue = {"version": "0.4", "policy_defaults": "generic", "l3": l3}
     cfg = _build_policy_config(l3, venue)
@@ -58,7 +58,7 @@ def test_new_config_role_template_off_by_default():
 
 def test_new_config_role_template_can_be_enabled():
     """新配置可显式打开角色模板（给中性 generic）。"""
-    from scam.win11_convergence import _build_policy_config
+    from scam.nvr_runtime import _build_policy_config
     l3 = {"enabled": True, "policy": {"role_enabled": True}}
     venue = {"version": "0.4", "policy_defaults": "generic", "l3": l3}
     cfg = _build_policy_config(l3, venue)
@@ -70,7 +70,7 @@ def test_new_config_role_template_can_be_enabled():
 
 @pytest.mark.parametrize("role", ["guard", "nanny", "custom", "generic"])
 def test_explicit_role_always_wins(role):
-    from scam.win11_convergence import _build_policy_config
+    from scam.nvr_runtime import _build_policy_config
     l3 = {"enabled": True, "policy": {"role": role}}
     for venue in ({"version": "0.3"}, {"version": "0.4"}):
         cfg = _build_policy_config(l3, dict(venue, l3=l3))
@@ -87,7 +87,7 @@ def test_config_without_marker_is_treated_as_legacy():
     而它们过去一律按 guard 运行。连 l3 段都没有的配置同样属于旧配置，
     不能因此静默取消关注判断（那等于悄悄关掉提醒）。
     """
-    from scam.win11_convergence import _build_policy_config
+    from scam.nvr_runtime import _build_policy_config
     venue = {"cameras": []}          # 完全没有 l3 / version / 标记
     cfg = _build_policy_config({}, venue)
     assert cfg["role"] == "guard"

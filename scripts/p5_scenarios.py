@@ -193,7 +193,7 @@ def run_scenario(name, video, *, model_path, work_dir, seconds=90,
     from scam.p3_fusion import build_l3_branch   # noqa: F401  (确保模块可导入)
     from scam.review_matrix_check import (
         PERSON_ONLY_ALIASES, check_description)
-    from scam.win11_convergence import build_runtime
+    from scam.nvr_runtime import build_runtime
 
     work = Path(work_dir) / name
     work.mkdir(parents=True, exist_ok=True)
@@ -342,7 +342,7 @@ def main(argv=None):
     if not args.no_shared_model:
         _ensure_path()
         try:
-            from scam.win11_l3_backend import LocalTransformersL3Backend
+            from scam.l3_backend import LocalTransformersL3Backend
             shared = LocalTransformersL3Backend(
                 model_path=str(args.model),
                 timeout_s=240.0, infer_timeout_s=180.0,

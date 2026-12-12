@@ -17,7 +17,7 @@ from scam.convergence_notify import ConvergenceNotifier
 from scam.event_store import EventStore
 from scam.observation import Observation
 from scam.server import WorkbenchServer, WorkbenchState
-from scam.win11_convergence import ConvergenceRuntime
+from scam.nvr_runtime import ConvergenceRuntime
 
 
 GRAY = np.full((120, 160, 3), 90, dtype=np.uint8)
@@ -262,14 +262,14 @@ def test_workbench_feedback_goes_to_convergence_db(tmp_path):
     base = "http://127.0.0.1:%d" % (server.server_address[1],)
     try:
         request = urllib.request.Request(
-            base + "/api/event-facts/feedback", method="POST",
+            base + "/api/v2/events/feedback", method="POST",
             data=json.dumps({"event_id": event_id, "misreport": True,
                              "display_name": "树影晃动"}).encode("utf-8"),
             headers={"Content-Type": "application/json"})
         with urllib.request.urlopen(request, timeout=5) as response:
             result = json.loads(response.read().decode("utf-8"))
         assert result["status"] == "recorded"
-        with urllib.request.urlopen(base + "/api/event-facts/" + event_id,
+        with urllib.request.urlopen(base + "/api/v2/events/" + event_id,
                                     timeout=5) as response:
             detail = json.loads(response.read().decode("utf-8"))
         assert detail["user_feedback_write_supported"] is True

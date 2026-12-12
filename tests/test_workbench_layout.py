@@ -45,19 +45,10 @@ def test_advanced_entry_points_exist():
 
 
 def test_topbar_has_title_search_status_and_bell():
-    """顶栏是三列：标题 / 搜索 / 状态胶囊 + 通知。
-
-    高级页与设置页共用同一顶栏（同一个壳），不再在高级页换成
-    「设置 › 高级」面包屑——层级由侧栏选中态与内容区标签表达。
-    所以这里不再断言 crumb，改为锁「两个页面用同一个标题来源」。
-    """
     topbar = read_ui_js("components/topbar.js")
     for marker in ("searchBox", "statusPill", "icon('bell')",
-                   "page-title"):
+                   "page-title", "crumb"):
         assert marker in topbar, marker
-    # 高级页不再单独走面包屑分支：TITLES 里有 advanced 项即同一标题来源。
-    assert "advanced:" in topbar
-    assert "crumb" not in topbar
 
 
 def test_overlay_and_layout_dimensions_match_spec():

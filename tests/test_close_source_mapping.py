@@ -54,7 +54,7 @@ class L2Stub:
     """L2 关系推理是模型能力，这里用明确标注的固定候选代替。"""
 
     def __call__(self, _context):
-        from scam.win11_l2_contract import RelationCandidate, Uncertainty
+        from scam.l2_contract import RelationCandidate, Uncertainty
         return [RelationCandidate("p1", "c1", "holding", "spatial", 0.8,
                                   "v1", Uncertainty())]
 
@@ -147,7 +147,7 @@ def test_real_close_peak_and_end_have_own_identity(tmp_path):
         os.path.abspath(__file__))))
     from scam.observation import Observation
     from scam.p3_pipeline import EnhancementPipeline
-    from scam.win11_convergence import ConvergenceRuntime
+    from scam.nvr_runtime import ConvergenceRuntime
 
     class Adapter:
         run_id = "run1"
@@ -242,7 +242,7 @@ def test_real_close_peak_and_end_have_own_identity(tmp_path):
 
 def _crop_hook(context, relations):
     from scam.p3_crop_stage import crop_stage
-    from scam.win11_l2_contract import L2Budget
+    from scam.l2_contract import L2Budget
     identity = {"camera_id": "cam1", "run_id": "run1",
                 "config_version": "convergence-v1",
                 "frame_id": "evt:" + context["event_id"],

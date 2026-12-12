@@ -2,7 +2,7 @@
 
 失败回归背景（2026-11-15 实测）：
     文件分析运行的身份是 camera_id="file-<hex8>"、run_id="analyze:<hex16>"
-    （见 scam/win11_convergence.py:analyze_run_identity），对象观察的引用
+    （见 scam/nvr_runtime.py:analyze_run_identity），对象观察的引用
     由 convergence_detection 拼成 "{camera_id}:{run_id}:{track_id}"。
     object_ref_camera_run 只认 "run:<camera>:<digits>" 与"简单 run_id"两种
     形态，analyze 形态落到回退分支被截成 "analyze"，与真实 run_id
@@ -17,8 +17,8 @@ from __future__ import annotations
 
 import pytest
 
-from scam.win11_l4 import L4Stage
-from scam.win11_l4_contract import FusionIdentityRejected, object_ref_camera_run
+from scam.l4_stage import L4Stage
+from scam.l4_contract import FusionIdentityRejected, object_ref_camera_run
 
 ANALYZE_CAM = "file-693b85cd"
 ANALYZE_RUN = "analyze:693b85cdef0dbf16"

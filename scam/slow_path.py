@@ -261,8 +261,7 @@ def summarize_l2(candidates, *, labels=(), status="ok", detail=None,
         if relation is None:
             continue
         relations.append(relation)
-    if status == "ok" and not relations and not (
-            isinstance(scope, dict) and scope.get("svg_structure")):
+    if status == "ok" and not relations:
         status = "empty"
     return L2Summary(status=status, detail=detail, objects=objects,
                      relations=relations, elapsed_ms=elapsed_ms,
@@ -329,11 +328,6 @@ def render_l2_for_prompt(summary, *, max_relations=8):
     # 能力缺口必须交给 L3：这些对象的关系**没算过**，不是"算过且没有"。
     # 不写清楚，L3 会把"没算"当成"无关系"来陈述。
     scope = getattr(summary, "scope", None)
-    if isinstance(scope, dict) and scope.get("svg_structure"):
-        from .l2_unlimited_svg import summarize_svg_for_prompt
-        svg_text = summarize_svg_for_prompt(scope["svg_structure"])
-        if svg_text:
-            parts.append(svg_text)
     if isinstance(scope, dict) and scope.get("partial"):
         kinds = "、".join(scope.get("unsupported_kinds") or ()) or "其他对象"
         parts.append("注意：%s 的关系未计算（本模型只支持人物关系）" % (kinds,))

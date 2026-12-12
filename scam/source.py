@@ -243,7 +243,7 @@ class FfmpegPipeSource:
     def _start_stderr_drain(self):
         """持续排空 stderr（后台线程）。
 
-        为什么必须排空：ffmpeg 的 stderr 是普通管道，Windows 管道缓冲约
+        为什么必须排空：ffmpeg 的 stderr 是普通管道，管道缓冲约
         64KB。写满后 ffmpeg 自己会阻塞在写日志上，表现为"连着但不出帧"
         ——看起来像对端卡住，实际是本进程没读。
 

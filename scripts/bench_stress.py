@@ -60,7 +60,7 @@ def make_stress_video(path, *, frames=1500, change_every=8):
 
 def run(source, *, model_path, seconds=120.0, conf=0.20, sample_every=5.0):
     _ensure_path()
-    from scam.win11_convergence import build_runtime
+    from scam.nvr_runtime import build_runtime
 
     work = Path(tempfile.mkdtemp(prefix="scam-stress-"))
     db = work / "events.db"

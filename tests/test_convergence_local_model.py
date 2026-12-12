@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-import scam.win11_convergence as conv
+import scam.nvr_runtime as conv
 
 
 def _config(tmp_path, l3=None):
@@ -68,7 +68,7 @@ def test_model_construction_failure_does_not_block_start(tmp_path,
         def __init__(self, **kwargs):
             raise RuntimeError("model_load_failed")
 
-    import scam.win11_l3_backend as backend
+    import scam.l3_backend as backend
     monkeypatch.setattr(backend, "LocalTransformersL3Backend", Boom)
     code = conv.main(["--config", str(_config(
         tmp_path, {"enabled": True, "provider": "local",

@@ -7,7 +7,7 @@ import time
 
 
 class BannerSink:
-    """控制台横幅（值守可见，即 print；编码安全——Windows GBK 不崩）。"""
+    """控制台横幅（值守可见，即 print；编码安全——终端编码异常不崩）。"""
 
     def __call__(self, alarm):
         ts = time.strftime("%H:%M:%S")

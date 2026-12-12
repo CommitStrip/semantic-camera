@@ -8,7 +8,7 @@ import threading
 import pytest
 
 from scam.config import validate_venue
-from scam.win11_convergence import (analyze_cameras, analyze_configured,
+from scam.nvr_runtime import (analyze_cameras, analyze_configured,
                                     main)
 
 
@@ -84,7 +84,7 @@ def test_analyze_configured_stops_when_asked(tmp_path):
 def test_main_with_only_analyze_cameras_runs_files_and_exits(tmp_path,
                                                             monkeypatch):
     """只有 analyze 相机时：逐个分析后退出，不起实时运行时与工作台。"""
-    import scam.win11_convergence as conv
+    import scam.nvr_runtime as conv
     video = tmp_path / "a.mp4"
     video.write_bytes(b"x")
     config = tmp_path / "venue.json"

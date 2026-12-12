@@ -51,7 +51,7 @@ def run(sources, *, model_path=None, seconds=60.0, conf=0.20,
         l3=True, sample_every=10.0):
     """多路并发：每路一个相机，共用一个理解队列。"""
     _ensure_path()
-    from scam.win11_convergence import build_runtime
+    from scam.nvr_runtime import build_runtime
 
     work = Path(tempfile.mkdtemp(prefix="scam-multi-"))
     db = work / "events.db"

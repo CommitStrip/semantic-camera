@@ -65,7 +65,9 @@ def test_factory_still_forwards_classes_config():
     """生产工厂必须把 classes 配置传给检测器（开放类别的入口）。"""
     from pathlib import Path
 
-    source = (Path(__file__).resolve().parents[1] / "scam" / "convergence_factory.py") \
+    source = (Path(__file__).resolve().parents[1] / "scam" / "nvr.py") \
         .read_text(encoding="utf-8")
-    assert 'classes=det_cfg.get("classes", DEFAULT_PERSON_CLASSES)' in source, \
+    assert 'det_cfg.get("classes", DEFAULT_SURVEILLANCE_CLASSES)' in source, \
         "工厂须继续转发 classes 配置"
+    assert 'DEFAULT_SURVEILLANCE_CLASSES' in source, \
+        "转发默认值必须来自标准值守类别集常量"

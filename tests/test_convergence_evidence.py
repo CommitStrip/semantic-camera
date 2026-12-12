@@ -105,7 +105,7 @@ def test_runtime_save_evidence_merges_payload(tmp_path):
     """事件帧登记只补 best_frame_evidence_id，不覆盖 payload 里已有的键。"""
     import json
 
-    from scam.win11_convergence import ConvergenceRuntime
+    from scam.nvr_runtime import ConvergenceRuntime
     db = tmp_path / "events-v3.db"
     with EventStore(db) as store:
         event = _event(store)

@@ -37,7 +37,7 @@ def _cam(**extra):
 
 
 def test_no_recorders_when_recording_disabled(capsys):
-    from scam.win11_convergence import _build_recorders
+    from scam.nvr_runtime import _build_recorders
     venue = {"recording": {"enabled": False, "storage_root": "x"}}
     assert _build_recorders(venue, [_cam(record_enabled=True)]) == []
     # 相机要录像但总开关没开，必须说出来。
@@ -45,50 +45,31 @@ def test_no_recorders_when_recording_disabled(capsys):
 
 
 def test_no_recorders_without_storage_root(capsys):
-    from scam.win11_convergence import _build_recorders
+    from scam.nvr_runtime import _build_recorders
     venue = {"recording": {"enabled": True}}
     assert _build_recorders(venue, [_cam(record_enabled=True)]) == []
     assert "未配置存储目录" in capsys.readouterr().out
 
 
-def test_recorders_cover_all_recordable_source_kinds(tmp_path, capsys):
-    """三种来源都能录：网络流、本机视频文件、本机摄像头。
-
-    以前只放行 rtsp，用户打开录像开关后，用本机摄像头的场景会被静默跳过——
-    界面上开关是开的、回放里却什么都没有。开关是用户的意图，只要相机能出画面
-    就该留下录像，不该因为来源不是网络流而被悄悄跳过。
-    """
-    from scam.win11_convergence import _build_recorders
+def test_recorders_only_for_rtsp_cameras(tmp_path, capsys):
+    from scam.nvr_runtime import _build_recorders
     venue = {"recording": {"enabled": True, "storage_root": str(tmp_path)}}
     cameras = [_cam(record_enabled=True),
-               _cam(id="filecam", record_enabled=True, source_kind="file"),
-               _cam(id="camdev", record_enabled=True, source_kind="camera",
-                    source="0")]
+               _cam(id="filecam", record_enabled=True, source_kind="file")]
     recorders = _build_recorders(venue, cameras)
-    assert [r.camera_id for r in recorders] == ["cam1", "filecam", "camdev"]
-    # 各自带上来源形态，ffmpeg 输入写法据此选择
-    assert [r.source_kind for r in recorders] == ["rtsp", "file", "camera"]
-    assert "不支持录像" not in capsys.readouterr().out
-
-
-def test_unknown_source_kind_is_skipped_and_reported(tmp_path, capsys):
-    """认不出的来源要跳过并说清，不能假装录上了。"""
-    from scam.win11_convergence import _build_recorders
-    venue = {"recording": {"enabled": True, "storage_root": str(tmp_path)}}
-    cameras = [_cam(id="weird", record_enabled=True, source_kind="smoke-signal")]
-    assert _build_recorders(venue, cameras) == []
-    assert "不支持录像" in capsys.readouterr().out
+    assert [r.camera_id for r in recorders] == ["cam1"]
+    assert "不是直播源" in capsys.readouterr().out
 
 
 def test_no_recorders_when_no_camera_asks(tmp_path, capsys):
-    from scam.win11_convergence import _build_recorders
+    from scam.nvr_runtime import _build_recorders
     venue = {"recording": {"enabled": True, "storage_root": str(tmp_path)}}
     assert _build_recorders(venue, [_cam()]) == []
     assert "没有直播相机要求录像" in capsys.readouterr().out
 
 
 def test_recorder_uses_fragmented_format(tmp_path):
-    from scam.win11_convergence import _build_recorders
+    from scam.nvr_runtime import _build_recorders
     venue = {"recording": {"enabled": True, "storage_root": str(tmp_path)}}
     recorders = _build_recorders(venue, [_cam(record_enabled=True)])
     assert recorders[0].fragmented is True
@@ -96,20 +77,20 @@ def test_recorder_uses_fragmented_format(tmp_path):
 
 # -- 录像引用钩子 -----------------------------------------------------
 def test_recording_hook_off_when_recording_disabled():
-    from scam.win11_convergence import _build_recording_hook
+    from scam.nvr_runtime import _build_recording_hook
     assert _build_recording_hook({"recording": {"enabled": False}},
                                  [_cam()]) is None
 
 
 def test_recording_hook_explains_missing_root(capsys):
-    from scam.win11_convergence import _build_recording_hook
+    from scam.nvr_runtime import _build_recording_hook
     hook = _build_recording_hook({"recording": {"enabled": True}}, [_cam()])
     assert hook is None
     assert "未配置录像存储目录" in capsys.readouterr().out
 
 
 def test_recording_params_camera_overrides_venue():
-    from scam.win11_convergence import _recording_params
+    from scam.nvr_runtime import _recording_params
     venue = {"recording": {"enabled": True, "storage_root": "x",
                            "retention_days": 7, "segment_seconds": 600}}
     params = _recording_params(venue, _cam(record_retention_days=3,
@@ -122,7 +103,7 @@ def test_recording_params_camera_overrides_venue():
 
 
 def test_recorders_take_per_camera_retention(tmp_path):
-    from scam.win11_convergence import _build_recorders
+    from scam.nvr_runtime import _build_recorders
     venue = {"recording": {"enabled": True, "storage_root": str(tmp_path)}}
     recorder = _build_recorders(venue, [_cam(record_enabled=True,
                                              record_retention_days=2,
@@ -137,7 +118,7 @@ def test_save_settings_enables_recording_and_builds_recorder(tmp_path):
     并且要有一个能解析到数据目录的存储根目录。"""
     from scam import ui_api
     from scam.server import WorkbenchState
-    from scam.win11_convergence import _build_recorders
+    from scam.nvr_runtime import _build_recorders
 
     venue_path = tmp_path / "venue.json"
     venue_path.write_text(json.dumps({
@@ -175,7 +156,7 @@ def test_save_settings_enables_recording_and_builds_recorder(tmp_path):
 
 
 def test_recording_root_resolves_relative_to_data_dir(tmp_path):
-    from scam.win11_convergence import _recording_root
+    from scam.nvr_runtime import _recording_root
     venue = {"recording": {"enabled": True,
                            "storage_root": os.path.join("storage", "recordings")}}
     assert _recording_root(venue, str(tmp_path)) == os.path.normpath(

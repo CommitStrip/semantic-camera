@@ -164,7 +164,7 @@ function bellClick(anchor) {
   bellPopover = registerPopover(popover);
 }
 
-export async function copyDiagnostics() {
+async function copyDiagnostics() {
   // 复制出去的内容会被贴到 issue / 群里，**默认脱敏**：
   // 本机页面仍显示真实路径（便于用户认来源），但复制的副本不含
   // 用户名、绝对路径、URL 凭据与查询串、路径令牌。
@@ -200,11 +200,20 @@ export function renderTopbar(node, options) {
   closePopovers();
   node.replaceChildren();
 
-  // 高级页与设置页是同一个壳，顶栏也用同一结构：标题都是「设置」。
-  // 此前高级页会突然换成「设置 › 高级」面包屑，同一产品里两套顶栏。
-  // 层级关系由侧栏选中态 + 内容区标签表达，不靠换顶栏。
-  const key = TITLES[route.name] || 'nav.home';
-  node.appendChild(h('h1', { 'data-testid': 'page-title', text: t(key) }));
+  if (route.name === 'advanced') {
+    const crumb = h('div.crumb');
+    const crumbButton = h('button', {
+      type: 'button', 'data-testid': 'crumb-settings',
+      onclick: () => navigate('#/settings/understanding'),
+    }, t('advanced.crumb'));
+    crumb.appendChild(crumbButton);
+    crumb.appendChild(icon('chevron-right', 'sm'));
+    node.appendChild(h('div.title-block', null, crumb,
+      h('h1', { text: t('advanced.title') })));
+  } else {
+    const key = TITLES[route.name] || 'nav.home';
+    node.appendChild(h('h1', { 'data-testid': 'page-title', text: t(key) }));
+  }
 
   const placeholder = route.name === 'playback' ? t('search.placeholderPlayback')
     : route.name === 'settings' || route.name === 'advanced' ? t('search.placeholderSettings')
@@ -215,8 +224,16 @@ export function renderTopbar(node, options) {
   // 顶栏是三列 grid：左标题 / 中搜索 / 右操作区。右区整体靠右，
   // 搜索框的位置不随按钮多少左右漂移。
   const right = h('div.tb-right');
-  // 复制诊断信息 / 打开数据目录已移到高级页内容区（noteBar）：
-  // 顶栏三列栅格不因路由而多出一排按钮。
+  if (route.name === 'advanced') {
+    right.appendChild(h('button.btn.sm', {
+      type: 'button', 'data-testid': 'copy-diagnostics',
+      onclick: () => copyDiagnostics(),
+    }, icon('copy', 'sm'), t('advanced.copyDiagnostics')));
+    right.appendChild(h('button.btn.sm', {
+      type: 'button', 'data-testid': 'open-data-dir-top',
+      onclick: () => openDataDir(),
+    }, icon('folder-open', 'sm'), t('advanced.openDataDir')));
+  }
 
   const pill = statusText();
   const pillNode = h('button.status-pill', {

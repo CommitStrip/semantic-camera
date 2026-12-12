@@ -44,18 +44,6 @@ def test_loader_returns_none_when_file_missing(monkeypatch):
     assert server._load_index_html() is None
 
 
-def test_build_includes_whole_ui_directory():
-    """构建脚本必须把整个 scam/ui 目录登记为数据文件，否则包里白屏。"""
-    build = (Path(server.__file__).resolve().parents[1]
-             / "packaging" / "build_win11.py")
-    text = build.read_text(encoding="utf-8")
-    assert "--add-data" in text
-    assert 'REPO / "scam" / "ui"' in text, "必须登记整个 ui 目录"
-    assert "workbench.html" not in text, "不再登记旧单文件页面"
-    assert "scam/ui" in text
-    assert "_missing_ui_assets" in text, "构建期要有资源清单校验"
-
-
 def test_server_file_no_longer_embeds_huge_html():
     """server.py 不应再内嵌整页 HTML。"""
     source = Path(server.__file__).read_text(encoding="utf-8")

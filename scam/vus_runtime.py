@@ -37,20 +37,14 @@ def _sha256(path):
 def bundled_root():
     """发行包内 VUS 根目录。
 
-    PyInstaller onedir 的 sys._MEIPASS 指向 _internal；构建器把 VUS 放在
-    包根 _vendor（与 exe 同级，便于人工审计）。因此同时检查：
-    1) exe 同级 _vendor（构建器实际布局）；
-    2) _MEIPASS/_vendor（若改为随数据文件收集）。
-    只接受这两种受控位置。
+    受控位置只有发行包根的 ``_vendor/vus``（与启动解释器同级，便于人工
+    审计）；不接受其他位置。
     """
     candidates = []
     executable = getattr(sys, "executable", None)
     if executable:
         candidates.append(Path(executable).resolve().parent / VENDOR_DIRNAME
                           / "vus")
-    base = getattr(sys, "_MEIPASS", None)
-    if base:
-        candidates.append(Path(base) / VENDOR_DIRNAME / "vus")
     for candidate in candidates:
         if candidate.is_dir():
             return candidate

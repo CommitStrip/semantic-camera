@@ -42,8 +42,6 @@ def _clean_jobs():
 
 @pytest.fixture()
 def isolated(tmp_path, monkeypatch):
-    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
-    monkeypatch.setenv("APPDATA", str(tmp_path))
     monkeypatch.delenv("SEMANTIC_CAMERA_MODELS", raising=False)
     return tmp_path
 
@@ -391,9 +389,7 @@ def test_advanced_page_exposes_model_section(isolated):
     api = read_ui_js("api.js")
     copy = copy_flat()
     assert "['models', 'navModels', 'cpu']" in page
-    # 拉取入口收敛到 modelsSection.reload()：采用/取消登记/重试都走它，
-    # 保证"先请求再画表"，不会拿空 payload 把表刷白。
-    assert "modelsSection.reload = () => api.models()" in page
+    assert "api.models().then((payload) => {" in page
     assert "models: () => request('/api/models')" in api
     assert "ctxRef.navigate('#/settings/understanding')" in page
     assert "t('advanced.modelsTitle')" in page

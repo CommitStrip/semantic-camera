@@ -6,7 +6,7 @@ import sqlite3
 
 from scam.convergence_detection import CameraDetection
 from scam.event_store import EventStore
-from scam.win11_convergence import ConvergenceRuntime
+from scam.nvr_runtime import ConvergenceRuntime
 
 
 ZONE = {"id": "zone", "cells": [207], "rules": [

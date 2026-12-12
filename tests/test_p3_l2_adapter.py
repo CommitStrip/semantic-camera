@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from scam.p3_l2 import L2Unavailable, adapt_candidates, run_l2
-from scam.win11_l2_contract import RelationCandidate
+from scam.l2_contract import RelationCandidate
 
 
 def _raw(**extra):

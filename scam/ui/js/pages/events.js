@@ -39,52 +39,6 @@ let scrollTop = 0;
 let matchedTotal = null;
 let loadError = null;
 let mountSeq = 0;
-let foldConsecutive = true;
-const expandedClusters = new Set();
-
-function eventSpan(row) {
-  const s = Number(row && row.t_start);
-  const e = Number(row && (row.t_end || row.t_last || row.t_start));
-  const start = Number.isFinite(s) ? s : 0;
-  const end = Number.isFinite(e) ? Math.max(start, e) : start;
-  return [start, end];
-}
-
-function isLinkedPair(newer, older) {
-  const ep = newer && newer.episode;
-  return Boolean(ep && ep.same_as_prev === true && older && ep.prev_id === older.event_id);
-}
-
-function clusterByEpisode(rows) {
-  const clusters = [];
-  let cur = null;
-  let prevRow = null;
-  for (const row of rows) {
-    const [start, end] = eventSpan(row);
-    const sameCamera = cur && cur.cameraId === row.camera_id;
-    let linkReason = null;
-    if (sameCamera && prevRow) {
-      if (isLinkedPair(prevRow, row)) {
-        linkReason = (prevRow.episode && prevRow.episode.reason) || '';
-      } else if (isLinkedPair(row, prevRow)) {
-        linkReason = (row.episode && row.episode.reason) || '';
-      }
-    }
-    if (sameCamera && linkReason !== null) {
-      cur.items.push(row);
-      cur.minStart = Math.min(cur.minStart, start);
-      cur.maxEnd = Math.max(cur.maxEnd, end);
-      if (!cur.reason && linkReason) cur.reason = linkReason;
-      prevRow = row;
-      continue;
-    }
-    cur = { cameraId: row.camera_id, minStart: start, maxEnd: end,
-      items: [row], reason: '' };
-    clusters.push(cur);
-    prevRow = row;
-  }
-  return clusters;
-}
 
 function readFilters() {
   try {
@@ -225,17 +179,6 @@ function filtersBar(filters) {
     value === null || value === undefined ? null
       : h('span.n', { text: String(value) })));
   }
-  wrap.appendChild(h('button.chip', {
-    type: 'button',
-    class: foldConsecutive ? 'on' : null,
-    'data-testid': 'events-fold-toggle',
-    onclick: () => {
-      foldConsecutive = !foldConsecutive;
-      const fh = document.getElementById('events-filters');
-      if (fh) fh.replaceChildren(filtersBar(filters));
-      repaintList(filters);
-    },
-  }, h('b', { text: t('events.foldToggle') })));
   wrap.appendChild(h('span.spacer'));
   wrap.appendChild(h('button.btn.ghost.sm', {
     type: 'button',
@@ -329,70 +272,13 @@ function paintListInto(host, filters) {
       h('span', { text: left }),
       h('span.spacer'),
       h('span.n', { text: t('events.groupCount', { n: group.rows.length }) })));
-    const clusters = foldConsecutive
-      ? clusterByEpisode(group.rows)
-      : group.rows.map((row) => {
-        const [minStart, maxEnd] = eventSpan(row);
-        return { cameraId: row.camera_id, minStart, maxEnd, items: [row], reason: '' };
-      });
-    for (const cluster of clusters) {
-      if (cluster.items.length === 1) {
-        const row = cluster.items[0];
-        host.appendChild(eventRow({
-          event: row,
-          selected: row.event_id === selectedId,
-          term: filters.q || null,
-          onClick: (picked) => selectEvent(picked.event_id, filters),
-        }));
-        continue;
-      }
-      const lead = cluster.items[0];
-      const clusterKey = lead.event_id;
-      const isExpanded = expandedClusters.has(clusterKey);
-      const anySelected = cluster.items.some((item) => item.event_id === selectedId);
-      const combined = {
-        ...lead,
-        t_start: cluster.minStart,
-        t_end: cluster.maxEnd,
-        t_last: cluster.maxEnd,
-      };
-      const box = h('div.ev-cluster', { 'data-testid': 'event-cluster' });
-      box.appendChild(eventRow({
-        event: combined,
-        selected: isExpanded ? lead.event_id === selectedId : anySelected,
+    for (const row of group.rows) {
+      host.appendChild(eventRow({
+        event: row,
+        selected: row.event_id === selectedId,
         term: filters.q || null,
         onClick: (picked) => selectEvent(picked.event_id, filters),
       }));
-      box.appendChild(h('div.ev-cluster-bar', null,
-        h('span', { text: cluster.reason
-          ? t('events.foldedBadgeWithReason', {
-            n: cluster.items.length, reason: cluster.reason,
-          })
-          : t('events.foldedBadge', { n: cluster.items.length }) }),
-        h('button.link', {
-          type: 'button',
-          'data-testid': 'cluster-toggle',
-          onclick: () => {
-            if (isExpanded) expandedClusters.delete(clusterKey);
-            else expandedClusters.add(clusterKey);
-            paintListInto(host, filters);
-          },
-        }, isExpanded
-          ? t('events.foldedCollapse')
-          : t('events.foldedExpand', { n: cluster.items.length }))));
-      if (isExpanded) {
-        const children = h('div.ev-cluster-children');
-        for (const item of cluster.items.slice(1)) {
-          children.appendChild(eventRow({
-            event: item,
-            selected: item.event_id === selectedId,
-            term: filters.q || null,
-            onClick: (picked) => selectEvent(picked.event_id, filters),
-          }));
-        }
-        box.appendChild(children);
-      }
-      host.appendChild(box);
     }
   }
   if (nextCursor) {
@@ -688,32 +574,13 @@ export async function mount(view, ctx) {
   return () => window.removeEventListener('resize', onResize);
 }
 
-export function onStream(payload) {
+export function onStream() {
   if (!ctxRef) return;
   const seq = mountSeq;
   const filters = filtersFromRoute(ctxRef.route);
-  //: 这条推送指向的事件。main.js 只转事件类推送（建/关/推进/更新），
-  //: 每种都带 event_id；不带 event_id 的（如 reopen 的整页刷新）只刷列表。
-  const touched = payload && payload.event_id;
-  loadPage(filters, null, false).then(async () => {
+  loadPage(filters, null, false).then(() => {
     if (seq !== mountSeq) return;
     repaintList(filters);
-    // 推送的正是当前打开的那条事件：列表重拉之后详情也要重拉，否则右侧
-    // 面板停在旧状态——推进与闭合在详情里根本看不见。别的 id 只刷列表，
-    // 不打断用户正在看的那条。
-    if (!touched || !selectedId || touched !== selectedId) return;
-    try {
-      detail = await api.uiEventDetail(selectedId);
-    } catch (error) {
-      detail = null;
-    }
-    // 等详情期间可能已经换了选中项或换了页：按最新状态再判一次。
-    if (seq !== mountSeq || touched !== selectedId) return;
-    renderDetailPane(filters);
-    // 窄屏下用户看到的是抽屉，右栏虽在 DOM 里但已收起，要一并重画。
-    const drawerBody = document.querySelector(
-      '[data-testid="event-drawer"] .db');
-    if (drawerBody) renderEventDetail(drawerBody, detail, handlers(filters));
   });
 }
 

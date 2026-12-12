@@ -96,7 +96,7 @@ def _run_case(name, video, *, seconds, detector_engine="none", zones=None,
     env["PYTHONIOENCODING"] = "utf-8"
     started = time.time()
     proc = subprocess.run(
-        [sys.executable, "-m", "scam.win11_convergence",
+        [sys.executable, "-m", "scam.nvr_runtime",
          "--config", str(config), "--db", str(db),
          "--no-workbench", "--seconds", str(seconds)],
         capture_output=True, text=True, encoding="utf-8", errors="replace",

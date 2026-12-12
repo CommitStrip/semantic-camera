@@ -60,8 +60,8 @@ def run_vlm_soak(*, model_path, work_dir=None, seconds=600.0, sample_s=60.0):
     import numpy as np
 
     from scam.p3_pipeline import EnhancementPipeline, L4Result
-    from scam.win11_convergence import ConvergenceRuntime
-    from scam.win11_l3_backend import LocalTransformersL3Backend
+    from scam.nvr_runtime import ConvergenceRuntime
+    from scam.l3_backend import LocalTransformersL3Backend
 
     # 模型目录不存在必须立刻失败：否则会“跑完”但一次推理都没发生，
     # 报告看起来正常（0 失败），实际什么都没验证。

@@ -25,7 +25,7 @@ def adapt_candidates(raw_candidates, *, vocabulary_id):
 
     rejected 逐条携带 index 与 reason，便于审计，不静默丢弃。
     """
-    from .win11_l2_contract import RelationCandidate, Uncertainty
+    from .l2_contract import RelationCandidate, Uncertainty
 
     candidates = []
     rejected = []
