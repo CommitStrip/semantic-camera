@@ -354,6 +354,25 @@ class RecordingManager:
                               "error": error})
         return items
 
+    def disable(self, camera_id):
+        """单相机停用录像（相机热移除用）：停进程并摘除该相机登记。
+
+        与 stop_all 相反，只动该相机，其它相机录像进程不受影响；id 不
+        存在时返回 False（幂等）。策略与错误账一并摘除，不留指向已移除
+        相机的条目。
+        """
+        camera_id = _safe_part(camera_id)
+        recorder = self._recorders.pop(camera_id, None)
+        if recorder is None:
+            return False
+        self._policies.pop(camera_id, None)
+        self._errors.pop(camera_id, None)
+        try:
+            recorder.stop()
+        except Exception:
+            pass
+        return True
+
     def maintain(self, now=None):
         """维持录像进程、跨日轮转并执行容量双闸；故障只降级单相机。"""
         healthy = 0

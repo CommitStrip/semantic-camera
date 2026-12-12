@@ -9,6 +9,7 @@ camera_id 白名单校验（alphanumeric + dash + underscore）——防路径�
 import base64
 import hashlib
 import json
+import collections
 import math
 import os
 import re
@@ -1213,6 +1214,14 @@ class WorkbenchState:
                                      if environment_provider is not None
                                      else build_provider({"channel": "local"}))
         self._lock = threading.Lock()
+        # 相机热加载第二片：增删改不重启进程，改走「排队 + 守护应用线程 +
+        # 状态可见」。_camera_ops_pending 待应用操作（FIFO）；_camera_op_status
+        # 逐相机终态/进行态（camera_id → {op, status, error?}）；应用线程
+        # 懒启（首次入队起）、daemon——进程退出自然带走，不设停止钩子。
+        self._camera_ops_pending = collections.deque()
+        self._camera_ops_lock = threading.Lock()
+        self._camera_op_status = {}
+        self._camera_op_worker = None
 
     def _conn(self):
         try:
@@ -1285,6 +1294,174 @@ class WorkbenchState:
                     "cameras": []}
         return {"ok": True, "error": None,
                 "cameras": items}
+
+    # ---- 相机热加载第二片：排队 + 守护应用线程 + 状态可见 -----------------
+
+    def camera_hotreload_available(self):
+        """热加载可排队 → True。
+
+        runtime 已接线且带 add_camera/remove_camera 原语 → True；
+        runtime None 但带 runtime_bootstrap（相机热加载第三片：空态
+        进程内 bootstrap kit）→ True（应用线程先 bootstrap 再增量）；
+        其余 → False：处理器据此直接回 restart_required，**不入队**
+        （不伪造排队）。
+        """
+        runtime = getattr(self, "runtime", None)
+        if runtime is None:
+            return callable(getattr(self, "runtime_bootstrap", None))
+        return (callable(getattr(runtime, "add_camera", None))
+                and callable(getattr(runtime, "remove_camera", None)))
+
+    def camera_op_status_snapshot(self):
+        """_camera_op_status 的浅拷贝快照（读侧无锁竞争；ui_api 投影用）。"""
+        with self._camera_ops_lock:
+            return {str(k): dict(v)
+                    for k, v in self._camera_op_status.items()
+                    if isinstance(v, dict)}
+
+    def queue_camera_op(self, op, camera_id, camera=None):
+        """入队一条相机操作并懒启应用线程（单守护线程，队列空即收）。
+
+        op ∈ "add" | "remove" | "update"：update = remove+add 成对
+        （应用线程内先摘后装，中态不外泄）。camera 是 add/update 用的
+        **完整相机配置项**（调用方传入深拷贝，应用线程原样交
+        runtime.add_camera）。同相机重复入队覆盖前一状态键（以最新
+        操作为准）；状态先记 queued，应用线程逐条推进。
+        """
+        camera_id = str(camera_id or "")
+        if not camera_id or op not in ("add", "remove", "update"):
+            return False
+        with self._camera_ops_lock:
+            self._camera_ops_pending.append({
+                "op": op,
+                "camera_id": camera_id,
+                "camera": dict(camera) if isinstance(camera, dict) else None,
+            })
+            self._camera_op_status[camera_id] = {"op": op, "status": "queued"}
+            if self._camera_op_worker is None:
+                worker = threading.Thread(
+                    target=self._camera_ops_worker_loop,
+                    name="camera-hotreload", daemon=True)
+                self._camera_op_worker = worker
+                worker.start()
+        return True
+
+    def _camera_ops_worker_loop(self):
+        """守护应用线程主循环：逐条取队首应用；队列空则收线。
+
+        懒启合同：与 queue_camera_op 同锁判定——收线前在锁内置空
+        _camera_op_worker 并复检队列，入队方在锁内看到 None 才起新线程，
+        任何时刻至多一条应用线程，且不会有队首无人认领的窗口。
+        """
+        while True:
+            with self._camera_ops_lock:
+                if not self._camera_ops_pending:
+                    self._camera_op_worker = None
+                    return
+                entry = self._camera_ops_pending.popleft()
+            try:
+                self._apply_camera_entry(entry)
+            except Exception:  # noqa: BLE001
+                # 全捕获不外溢：应用线程的异常绝不穿透到线程外
+                #（线程崩了后续队列就没人应用了）；单条失败已如实记态。
+                pass
+
+    def _camera_op_mark(self, camera_id, status, error=None):
+        """写逐相机操作状态；error 缺席时摘键（不残留旧错误）。"""
+        with self._camera_ops_lock:
+            record = self._camera_op_status.setdefault(
+                str(camera_id), {"op": "add"})
+            record["status"] = status
+            if error:
+                record["error"] = str(error)
+            else:
+                record.pop("error", None)
+
+    def _apply_camera_entry(self, entry):
+        """应用单条操作：逐条调 runtime.add_camera / remove_camera。
+
+        终态合同：成功 → active；失败 → failed + 失败原码（runtime
+        返回的 error 原样透出，绝不造「已生效」）；runtime 缺席或缺
+        原语 → restart_required（如实：这条只能重启后生效）。remove
+        的 camera_not_found 只在 update 的 remove+add 对里容忍——
+        运行时本就没有它，直接装配即可；单发 remove 找不到 id 仍算
+        failed（对删除来说运行时没有它意味着状态漂移，如实报）。
+        """
+        camera_id = str(entry.get("camera_id") or "")
+        op = entry.get("op") or "add"
+        with self._camera_ops_lock:
+            record = self._camera_op_status.setdefault(camera_id, {"op": op})
+            record["status"] = "applying"
+            record.pop("error", None)
+        # 相机热加载第三片：空态（runtime None）先走进程内 bootstrap——
+        # 首台启用相机触发一次性全量装配（工作记录 10:1x 设计）；成功后
+        # state.runtime 已接，op 相机若已随档案装配则直接 active（全量
+        # 装配使其冗余），否则继续走增量 add_camera。bootstrap 异常如实
+        # 记 failed + 原码（state.runtime 保持 None，下次 op 可重试）；
+        # bootstrap 缺席（旧调用方/测试桩）→ 维持第二片 restart_required。
+        runtime = getattr(self, "runtime", None)
+        if runtime is None:
+            bootstrap = getattr(self, "runtime_bootstrap", None)
+            if not callable(bootstrap):
+                self._camera_op_mark(camera_id, "restart_required")
+                return
+            try:
+                bootstrap()
+            except Exception as exc:
+                self._camera_op_mark(camera_id, "failed", str(exc))
+                return
+            runtime = getattr(self, "runtime", None)
+            if runtime is None:
+                self._camera_op_mark(camera_id, "restart_required")
+                return
+        add = getattr(runtime, "add_camera", None) if runtime else None
+        remove = getattr(runtime, "remove_camera", None) if runtime else None
+        if not callable(add) or not callable(remove):
+            self._camera_op_mark(camera_id, "restart_required")
+            return
+        if op == "add":
+            # 全量装配已含该相机（bootstrap 按 venue 装配了全部启用相机）
+            cams = getattr(runtime, "cameras", None)
+            members = [
+                str(c.get("id")) for c in (cams or [])
+                if isinstance(c, dict) and c.get("id") is not None
+            ]
+            if camera_id in members:
+                self._camera_op_mark(camera_id, "active")
+                return
+        try:
+            if op == "add":
+                self._camera_op_finish(
+                    camera_id, runtime.add_camera(entry.get("camera") or {}))
+                return
+            if op == "remove":
+                self._camera_op_finish(
+                    camera_id, runtime.remove_camera(camera_id))
+                return
+            # update = remove + add 成对：remove 的 camera_not_found 容忍。
+            removed = runtime.remove_camera(camera_id)
+            if not (isinstance(removed, dict) and removed.get("ok") is True) \
+                    and not (isinstance(removed, dict)
+                             and removed.get("error") == "camera_not_found"):
+                self._camera_op_finish(camera_id, removed)
+                return
+            self._camera_op_finish(
+                camera_id, runtime.add_camera(entry.get("camera") or {}))
+        except Exception as exc:  # noqa: BLE001
+            # 原语本身不该抛（第一片合同在返回值里报原码）；万一抛了，
+            # 如实记 failed + 异常类名，状态不悬在 applying。
+            self._camera_op_mark(camera_id, "failed",
+                                 error=type(exc).__name__)
+
+    def _camera_op_finish(self, camera_id, result):
+        """按 runtime 原语返回值定终态；异常类名也按原码口径透出。"""
+        if isinstance(result, dict) and result.get("ok") is True:
+            self._camera_op_mark(camera_id, "active")
+        else:
+            error = (result.get("error")
+                     if isinstance(result, dict) else None)
+            self._camera_op_mark(camera_id, "failed", error=error)
+
     def zones(self, camera_id):
         """从 SQLite zones 表读取指定相机的区域配置。"""
         conn = self._conn()
@@ -3283,6 +3460,46 @@ def _materials_retrieval_payload(state, event_id=None, camera_id=None,
                 pass
 
 
+# ---- 相机热加载第二片：处理器侧入队助手 --------------------------------
+
+def _configured_camera_entry(state, camera_id):
+    """场所档案里该相机的**完整配置项**（深拷贝；交给 runtime.add_camera）。
+
+    运行时会长期持有这份 dict（cameras 只读快照整体替换，但条目本身
+    被引用），深拷贝隔离后续配置写路径对同一对象的就地改动。
+    档案读不到 / 找不到该 id → None：处理器据此回 restart_required，
+    绝不拿半份配置假装能热加。
+    """
+    path = getattr(state, "config_path", None)
+    if not path or not os.path.isfile(str(path)):
+        return None
+    try:
+        venue = state._venue_arg(None)
+    except Exception:  # noqa: BLE001
+        return None
+    for item in (venue.get("cameras") or []):
+        if isinstance(item, dict) \
+                and str(item.get("id") or "") == str(camera_id):
+            try:
+                return json.loads(json.dumps(item))
+            except (TypeError, ValueError):
+                return None
+    return None
+
+
+def _camera_hot_reload_enqueue(state, camera_id, op, camera=None):
+    """热加载原语可用 → 入队并返回 "queued"；否则 "restart_required"。
+
+    restart_required 分支**不入队**（空态一律 restart_required，不伪造
+    排队进度）；入队成功与否不由响应再确认——应用线程把终态写进
+    _camera_op_status，经 camera_rows.runtime_status 逐行透出。
+    """
+    if not state.camera_hotreload_available():
+        return "restart_required"
+    state.queue_camera_op(op, camera_id, camera=camera)
+    return "queued"
+
+
 class WorkbenchHandler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         pass
@@ -4479,11 +4696,19 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/review":
             conn = self.server.state._conn()
-            rows = conn.execute(
-                "SELECT review_id,camera,t_start,t_last,t_end,end_reason,"
-                " severity,reviewed,object_ids,semantic_event_ids,payload"
-                " FROM review_segments ORDER BY t_start DESC LIMIT 100"
-            ).fetchall()
+            try:
+                rows = conn.execute(
+                    "SELECT review_id,camera,t_start,t_last,t_end,end_reason,"
+                    " severity,reviewed,object_ids,semantic_event_ids,payload"
+                    " FROM review_segments ORDER BY t_start DESC LIMIT 100"
+                ).fetchall()
+            except sqlite3.Error:
+                # 与 /api/events 同款兜底：旧库为空或未初始化时表不存在，
+                # 返回空列表+诚实标记，不让连接被异常打断（实测会
+                # RemoteDisconnected，前端表现为“中断”）。
+                conn.close()
+                self._json({"segments": [], "legacy_unavailable": True})
+                return
             conn.close()
             segments = []
             for row in rows:
@@ -4935,9 +5160,17 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/patterns":
             conn = self.server.state._conn()
-            rows = conn.execute(
-                "SELECT pattern_id, name, detail, state, count, version"
-                " FROM patterns ORDER BY count DESC").fetchall()
+            try:
+                rows = conn.execute(
+                    "SELECT pattern_id, name, detail, state, count, version"
+                    " FROM patterns ORDER BY count DESC").fetchall()
+            except sqlite3.Error:
+                # 与 /api/events 同款兜底：旧库为空或未初始化时表不存在，
+                # 返回空列表+诚实标记，不让连接被异常打断（实测会
+                # RemoteDisconnected，前端表现为“中断”）。
+                conn.close()
+                self._json({"patterns": [], "legacy_unavailable": True})
+                return
             conn.close()
             self._json({"patterns": [dict(r) for r in rows]})
             return
@@ -5049,16 +5282,52 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
         if path == "/api/ui/cameras/create":
             from . import ui_api
             payload, status = ui_api.create_camera(self.server.state, body)
+            # 相机热加载第二片：写入档案成功后按 runtime 原语择路——
+            # 可热加 → 完整配置项入队 add，响应加 hot_reload="queued"；
+            # 不可热加（runtime 缺席/缺原语/配置读不到）→ "restart_required"
+            # 且不入队。既有响应字段零改动，只增 hot_reload 键。
+            if status == 200 and isinstance(payload, dict) \
+                    and payload.get("ok") is True:
+                payload = dict(payload)
+                camera_id = str((payload.get("camera") or {}).get("id") or "")
+                entry = _configured_camera_entry(self.server.state, camera_id)
+                payload["hot_reload"] = _camera_hot_reload_enqueue(
+                    self.server.state, camera_id, "add", camera=entry) \
+                    if entry is not None else "restart_required"
             self._json(payload, status)
             return
         if path == "/api/ui/cameras/update":
             from . import ui_api
             payload, status = ui_api.update_camera(self.server.state, body)
+            # enabled=false → 仅 remove（停用不必重装）；其余（改名 /
+            # enabled 切回 true / 录像开关）→ remove+add 成对，让运行时
+            # 与档案保持一致。响应同样只增 hot_reload 键。
+            if status == 200 and isinstance(payload, dict) \
+                    and payload.get("ok") is True:
+                payload = dict(payload)
+                camera_id = str((body or {}).get("id") or "")
+                if (body or {}).get("enabled") is False:
+                    payload["hot_reload"] = _camera_hot_reload_enqueue(
+                        self.server.state, camera_id, "remove")
+                else:
+                    entry = _configured_camera_entry(self.server.state,
+                                                     camera_id)
+                    payload["hot_reload"] = _camera_hot_reload_enqueue(
+                        self.server.state, camera_id, "update", camera=entry) \
+                        if entry is not None else "restart_required"
             self._json(payload, status)
             return
         if path == "/api/ui/cameras/delete":
             from . import ui_api
             payload, status = ui_api.delete_camera(self.server.state, body)
+            # 删除：先入队 remove（若 runtime 可用），运行时摘除与档案
+            # 删除同一请求内完成排队；响应只增 hot_reload 键。
+            if status == 200 and isinstance(payload, dict) \
+                    and payload.get("ok") is True:
+                payload = dict(payload)
+                payload["hot_reload"] = _camera_hot_reload_enqueue(
+                    self.server.state, str((body or {}).get("id") or ""),
+                    "remove")
             self._json(payload, status)
             return
         if path == "/api/ui/cameras/test":

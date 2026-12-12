@@ -893,6 +893,20 @@ export const COPY = {
   // 桌面壳（linux_desktop.py）专用词条：文件分析重跑、覆盖层查询、
   // 事件详情跳回原片与覆盖层/缺因中文层名。
   desktop: {
+    // 顶栏铃铛：需要关注入口（待确认 + 分析失败未查看；与首页卡同源）。
+    bellTip: '需要关注',
+    // 相机热加载（设备页卡片状态行）：queued/applying/active/failed 四态。
+    cameraHotQueued: '热加载中…',
+    cameraHotApplying: '正在接入…',
+    cameraHotActive: '已接入',
+    cameraHotFailed: '接入失败',
+    // 事件详情 learning 块（理解校正）：真实展开 + 误报标记写路径。
+    learnTitle: '学习与误报',
+    learnQuiet: '安静',
+    misreportMark: '标记为误报',
+    misreportMarked: '已标记误报',
+    misreportFail: '标记失败：',
+    renameFail: '改名失败：',
     reanalyze: '重新分析（新运行）',
     query: '查询',
     openSource: '用系统播放器打开源片',
@@ -946,6 +960,20 @@ export const COPY = {
     segqMetaTotal: '总段数 {n}',
     segqMetaUnlabeled: '无标签帧 {n}',
     segqNote: '按段补问答案为事件进行中的补充理解，不改动初报',
+    // 设备详情「关注区域」圈选编辑器（linux_desktop.py ZonesEditorDialog）。
+    // zonesLoadFail / zonesSaveFail 是前缀，后接服务器 error 原码或 HTTP 状态；
+    // 保存/取消复用 common.save/common.cancel，重启生效提示复用
+    // settings.restartRequired，格数复用 devices.zoneCells，无帧复用
+    // devices.readFailed。
+    zonesEdit: '编辑圈选',
+    zonesAdd: '新增区域',
+    zonesDelete: '删除区域',
+    zonesEmpty: '还没有关注区域，点「新增区域」后在左侧画面上圈选。',
+    zonesLoadFail: '关注区域读取失败：',
+    zonesSaveFail: '保存失败：',
+    // 设置页高级子页（linux_desktop.py AdvancedPage）。「‹」方向符号由
+    // 界面拼接，不在词表内；其余高级页词条复用 advanced.* 与 common.*。
+    advancedBack: '返回设置',
   },
 };
 

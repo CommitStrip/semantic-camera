@@ -190,23 +190,49 @@ class HealthRegistry:
         ids = [str(camera_id) for camera_id in camera_ids]
         if len(ids) != len(set(ids)):
             raise ValueError("camera ids must be unique")
+        self._stall_after_s = float(stall_after_s)
         self._cameras = {
             camera_id: CameraWatchdog(
                 camera_id, stall_after_s=stall_after_s)
             for camera_id in ids
         }
+        # 相机热加载第一片：构造后可动态注册/摘除相机键。集合本身加锁——
+        # 读方（camera/snapshot）与热加载写方互斥，dict 迭代期不会被改。
+        self._registry_lock = threading.Lock()
         self.resources = RuntimeResourceSampler(storage_root)
 
+    def register_camera(self, camera_id):
+        """动态注册口（幂等）：热加载 add_camera 用。
+
+        已存在时原样返回既有看门狗（不重置状态）；新建看门狗与构造期
+        相机同参数（同 stall 阈值），watchdog 语义完全一致。
+        """
+        camera_id = str(camera_id)
+        with self._registry_lock:
+            watchdog = self._cameras.get(camera_id)
+            if watchdog is None:
+                watchdog = CameraWatchdog(
+                    camera_id, stall_after_s=self._stall_after_s)
+                self._cameras[camera_id] = watchdog
+            return watchdog
+
+    def unregister_camera(self, camera_id):
+        """动态摘除口：热加载 remove_camera 用；返回是否确有摘除。"""
+        with self._registry_lock:
+            return self._cameras.pop(str(camera_id), None) is not None
+
     def camera(self, camera_id):
-        try:
-            return self._cameras[str(camera_id)]
-        except KeyError as exc:
-            raise KeyError(f"unknown camera: {camera_id}") from exc
+        with self._registry_lock:
+            watchdog = self._cameras.get(str(camera_id))
+        if watchdog is None:
+            raise KeyError(f"unknown camera: {camera_id}")
+        return watchdog
 
     def snapshot(self, *, now=None, include_resources=True):
         now = time.monotonic() if now is None else float(now)
-        cameras = [self._cameras[camera_id].snapshot(now=now)
-                   for camera_id in sorted(self._cameras)]
+        with self._registry_lock:
+            cameras = [self._cameras[camera_id].snapshot(now=now)
+                       for camera_id in sorted(self._cameras)]
         return {
             "cameras": cameras,
             "count": len(cameras),

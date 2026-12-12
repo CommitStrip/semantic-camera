@@ -223,6 +223,58 @@ def _today_counts(state, cameras, day=None):
         store.close()
 
 
+def _camera_runtime_status(state, camera_id):
+    """相机热加载第二片：单相机 runtime_status（camera_rows 逐行投影）。
+
+    口径（与 server.WorkbenchState._camera_op_status 合同一致）：
+    - 有操作状态记录（排队/应用中/终态）→ 原样透出 status 值
+      （queued|applying|active|failed|restart_required），失败原码随
+      record["error"] 由 _camera_runtime_error 另行透出；
+    - 无记录 → runtime.cameras 快照含其 id 为 "active"，否则
+      "restart_required"；
+    - runtime 缺席 → 一律 "restart_required"（空态不冒充已接入）。
+    """
+    getter = getattr(state, "camera_op_status_snapshot", None)
+    if callable(getter):
+        try:
+            record = (getter() or {}).get(str(camera_id))
+        except Exception:  # noqa: BLE001
+            record = None
+        if isinstance(record, dict) and record.get("status"):
+            return str(record["status"])
+    runtime = getattr(state, "runtime", None)
+    if runtime is None:
+        return "restart_required"
+    try:
+        cameras = runtime.cameras or []
+    except Exception:  # noqa: BLE001
+        return "restart_required"
+    for item in cameras:
+        if isinstance(item, dict) \
+                and str(item.get("id") or "") == str(camera_id):
+            return "active"
+    return "restart_required"
+
+
+def _camera_runtime_error(state, camera_id):
+    """该相机最近一次热加载失败原码（无失败返回 None；不造码）。
+
+    只在 runtime_status == "failed" 的行有意义；桌面据此呈现
+    「接入失败：<error>」，原码照抄 runtime 返回值。
+    """
+    getter = getattr(state, "camera_op_status_snapshot", None)
+    if not callable(getter):
+        return None
+    try:
+        record = (getter() or {}).get(str(camera_id))
+    except Exception:  # noqa: BLE001
+        return None
+    if isinstance(record, dict):
+        error = record.get("error")
+        return str(error) if error else None
+    return None
+
+
 def camera_rows(state, *, day=None):
     """设备页与首页画面格需要的相机行（名称、状态、今天事件数、录像）。"""
     configured = _camera_config(state)
@@ -327,6 +379,16 @@ def camera_rows(state, *, day=None):
             "monitor_only": monitor_only,
             "detector_issue": detector_issue,
             "detector_detail": detector_detail,
+            # 相机热加载第二片：逐行热加载状态（queued|applying|active|
+            # failed|restart_required）+ 失败原码（无失败为 None）。
+            # 纯新增键：既有键零改动。停用相机不带该键（无可热加载对象，
+            # restart_required 提示对停用行是噪声）。
+            "runtime_status": (
+                _camera_runtime_status(state, camera_id) if enabled else None
+            ),
+            "runtime_error": (
+                _camera_runtime_error(state, camera_id) if enabled else None
+            ),
         })
     return rows
 

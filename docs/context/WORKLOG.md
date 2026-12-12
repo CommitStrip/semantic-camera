@@ -2519,3 +2519,47 @@
 - 诚实边界（已核实并写入 docstring）：容量淘汰账**只在 EventMaterialPool 进程内存**（池级+逐事件各 32 条滚动），SQLite 无表、无持久化——查询扫内存账视图，视图缺席返回空列表，端点如实记 gaps：ledger_unavailable（原因含 ledger_not_persisted）/store_unavailable（db 未接线）/ledger_window_truncated（池计数 frames_evicted 多于内存账可见行）/ledger_error；task_frame_budget 原因只记在聚合计划账（FramePlan），本查询取不到。池归属：L2 运行时 `event_materials` 属性（l2_runtime.py），端点查 state.runtime/state.l2；Linux NVR 运行时当前未接池，生产现状下端点如实报 ledger_unavailable。
 - 新建 `tests/test_material_frame_retrieval.py` 16 项：真实池小预算触发 pool_total_cap/event_frame_cap 淘汰（与 test_event_materials_capacity 同款 observe 形态）+ duck-typed 假池控制行形态；端点断言录像段在盘 retrievable=true（含 offset 建议 15/25）、analyze 源片缺失 source_missing、录像段缺失 segment_missing、双缺 segment_and_source_missing、无定位 no_retrieval_location、无池 ledger_unavailable、无库 store_unavailable、有界账缺口 ledger_window_truncated、event_id/limit 过滤、非法 limit 400、行拷贝只读合同。
 - 验证：定向 `16 passed`；`-k "source_playback or analyze"` `65 passed, 1 skipped`；相关文件全量（retrieval+event_store+analyze_endpoints+source_frame+server+capacity）`167 passed`。树上有 3 个**既有失败**与本项目无关（经换回原文件换测证实）：test_ui_contract 2 项文案契约、test_event_store_v11 watermark 断言。改动仅 scam/event_store.py、scam/server.py、新测试文件；nvr_runtime/linux_desktop 冻结件未触碰。真实 Linux 主机、真实媒体与桌面端联动未验证；内存账→持久化升级留待后续批次。
+
+## 2026-12-12 · 设置高级子页首刀：入口/返回 + 四节（运行状态/处理流程/模型/能力清单）
+
+- 桌面（linux_desktop.py）：设置页底部「分隔线 + 高级 ›」入口
+  （objectName=SettingsAdvancedBtn，复用 settings.navAdvanced）；主窗
+  content_stack 第 7 页（index 6，AdvancedPage），settings 导航保持高亮
+  （子页语义）；页内左上「‹ 返回设置」（desktop.advancedBack 新键钉值）
+  切回 index 5；「刷新」复用 common.refresh 重拉四节。四节各一张
+  DetailBlock 同款卡：运行状态=客户端 uptime（open_page 起算）+
+  /api/health 要点（count/queued/recording，失败优先 error 原码否则
+  HTTP 状态码，缺键「未测」）；处理流程=L1–L4 阶段展示（无逐阶段计量
+  端点，逐项如实「未测」）；模型=/api/models catalog_view 逐行
+  「名称 · 状态」（installed 三态，503 models_unavailable 原码展示）；
+  能力清单=/api/capabilities probe dict（summary 计数行 + items 逐行
+  「标题 · 状态 · 原因 · 办法」，未识别状态码直显原码，键缺失不造）。
+  各节独立 try/容错。DesktopApi 新增 health()/models()/capabilities()
+  （GET 路径原样 (status, payload) 透传，网络异常 (0, None)）。
+- 形状实测：本机起最小 WorkbenchServer curl 三端点——health 200
+  {"cameras","count","recording"}（runtime 接线时附加 runtime/
+  runtime_public/maintenance/storage_usage/retention_days）；models 200
+  {"schema":"scam.models/v1","root","models":[{name,kind,purpose,
+  location,title,installed,size_mb,approx_size_mb,license,note,bundled,
+  missing_requirements,selected,job}],"selected","config_problem",
+  "enabled","provider","running"}（catalog 异常 503 + error
+  models_unavailable）；capabilities 200 {"schema":
+  "scam.capabilities/v1","items":[{id,title,status:available|requires|
+  unavailable,reason,how}],"summary":{available,requires,unavailable}}。
+- copy.js：desktop 段纯新增 advancedBack='返回设置'（「‹」由界面拼接）；
+  其余词条全部复用 advanced.*/common.*/settings.navAdvanced，无新增
+  中文标签键。
+- 未做（登记不实现）：任务记录/操作记录/调试信息/旧版数据节、事件调试
+  直达、状态胶囊「运行详情」弹层、Ctrl+Shift+D、copyDiagnostics/
+  openDataDir 动作。
+- 验证：pytest tests/test_linux_desktop.py tests/test_ui_copy_linux.py -q
+  → 105 passed（offscreen；其中高级子页新增 8 项：API 路径钉值+失败
+  分支、入口/返回切换+导航 5 项钉值不回归、四节正常/失败/缺键三态、
+  节间隔离、刷新重拉、新键钉值）。相关套件（desktop_session/
+  confirm_ui_guard/event_detail_segment_questions/p5_diagnostics_ui/
+  model_panel）60 passed + 1 skipped。已知环境性偶发：既有工作线程
+  定时轮询类用例（analyze_locate/misreport）在连续重跑下偶发超时，
+  与本刀改动路径无关（排除新增用例后单独重跑仍复现）。
+- 档位：模块+offscreen 合成测试；真实 Linux 主机、真实服务联动未验证。
+  工作记录中引用的「2026-12-12 01:2x 设计定稿节」在 WORKLOG 中不存在
+  （最新此前条目为 2026-12-06），本刀按任务合同文本执行。

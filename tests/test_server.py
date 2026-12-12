@@ -8,6 +8,8 @@ import hashlib
 import json
 import os
 import re
+import threading
+import time
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
@@ -4200,3 +4202,419 @@ def test_baseline_gate_dismissible_dom(tmp_path):
         assert forbidden not in values, forbidden
     settings = read_ui_js("pages/settings.js")
     assert "baselineTitle" in settings, "设置页必须提供可选的场景基线入口"
+
+
+def test_legacy_endpoints_survive_missing_legacy_tables(tmp_path):
+    """新 schema 库（无 patterns/review_segments 表）上 legacy 端点不断连接。
+
+    高级页旧版数据节实测发现：/api/patterns、/api/review 裸 SELECT 在新
+    库抛 OperationalError → RemoteDisconnected；与 /api/events 的既有兜底
+    同款守卫（空列表+legacy_unavailable 诚实标记）。
+    """
+    from scam.event_store import EventStore
+
+    db_path = str(tmp_path / "events.db")
+    store = EventStore(db_path)
+    store.close()
+    fresh = WorkbenchState(db_path)
+
+    st, body = _get(fresh, "/api/patterns")
+    assert st == 200
+    assert body == {"patterns": [], "legacy_unavailable": True}
+
+    st, body = _get(fresh, "/api/review")
+    assert st == 200
+    assert body == {"segments": [], "legacy_unavailable": True}
+
+
+# ---- 相机热加载第二片：排队 + 守护应用线程 + hot_reload 响应键 ----------
+
+class _HotReloadRuntime:
+    """热加载第二片测试桩：duck-type 对齐 nvr_runtime 第一片合同。
+
+    记录 add/remove 调用序列（calls）；fail_next_add_error 注入 add 失败
+    原码；add_gate（threading.Event）非 None 时 add_camera 阻塞等 set，
+    用来确定性观察 queued/applying 中态。cameras 属性返回已装配条目
+    快照（对齐 ConvergenceRuntime.cameras 只读快照合同）。
+    """
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self.calls = []
+        self.entries = {}
+        self.fail_next_add_error = None
+        self.add_gate = None
+
+    def add_camera(self, camera):
+        # 调用先记账再等门：门控期测试能看到「调用已发生、尚未返回」。
+        with self._lock:
+            self.calls.append(("add", dict(camera)))
+            error = self.fail_next_add_error
+        if self.add_gate is not None:
+            self.add_gate.wait()
+        if error is None:
+            with self._lock:
+                self.entries[camera.get("id")] = dict(camera)
+        if error is not None:
+            return {"ok": False, "error": error}
+        return {"ok": True, "camera_id": camera.get("id"),
+                "detection_ready": True}
+
+    def remove_camera(self, camera_id):
+        with self._lock:
+            self.calls.append(("remove", camera_id))
+            self.entries.pop(camera_id, None)
+        return {"ok": True, "camera_id": camera_id}
+
+    @property
+    def cameras(self):
+        with self._lock:
+            return [dict(entry) for entry in self.entries.values()]
+
+
+def _venue_state(tmp_path):
+    """带场所档案文件的工作台状态（create/update/delete 需要可写档案）。"""
+    db_path = str(tmp_path / "wb.db")
+    conn = connect(db_path)
+    init_schema(conn)
+    conn.close()
+    state = WorkbenchState(db_path)
+    config_path = tmp_path / "cameras.json"
+    config_path.write_text(json.dumps({"cameras": []}), encoding="utf-8")
+    state.config_path = str(config_path)
+    return state
+
+
+def _wait_hot_terminal(state, camera_id, timeout_s=5.0):
+    """轮询等应用线程把该相机操作推到终态（active/failed/restart_required）。"""
+    deadline = time.monotonic() + timeout_s
+    record = None
+    while time.monotonic() < deadline:
+        record = state.camera_op_status_snapshot().get(camera_id)
+        if record and record.get("status") in (
+                "active", "failed", "restart_required"):
+            return record
+        time.sleep(0.01)
+    return record
+
+
+def test_camera_hotreload_enqueue_apply_and_response_keys(tmp_path):
+    """热加载第二片 (a)：create/update/delete 入队、响应只增 hot_reload 键、
+    应用线程按序执行且终态落 _camera_op_status；队列收线后线程归位。"""
+    state = _venue_state(tmp_path)
+    runtime = _HotReloadRuntime()
+    state.runtime = runtime
+
+    # -- create：响应既有键零改动，只增 hot_reload="queued"；完整配置项入队
+    # （create 既有形状：restart_required 嵌在 camera 里，顶层只有 ok/camera）
+    st, body = _post(state, "/api/ui/cameras/create", {
+        "id": "front", "name": "门口", "source_kind": "rtsp",
+        "source": "rtsp://example/stream"})
+    assert st == 200
+    assert body["ok"] is True
+    assert body["camera"]["id"] == "front"
+    assert body["camera"]["restart_required"] is True  # 既有字段零改动
+    assert body["hot_reload"] == "queued"              # 纯新增键
+    assert set(body.keys()) == {"ok", "camera", "hot_reload"}
+    record = _wait_hot_terminal(state, "front")
+    assert record == {"op": "add", "status": "active"}   # 终态；成功无 error
+    assert len(runtime.calls) == 1
+    op, entry = runtime.calls[0]
+    assert op == "add"
+    # 入队的是完整相机配置项（不是响应里那三键的缩水版）
+    assert entry["id"] == "front"
+    assert entry["source"] == "rtsp://example/stream"
+    assert entry["source_kind"] == "rtsp"
+    assert entry["detector"] == {"engine": "none"}
+    assert "schedule" in entry and "zones" in entry
+
+    # runtime 已装配 → 行内 runtime_status="active"（camera_rows 纯新增键）
+    st, body = _get(state, "/api/ui/cameras")
+    row = next(r for r in body["cameras"] if r["id"] == "front")
+    assert row["runtime_status"] == "active"
+    assert row["runtime_error"] is None
+
+    # -- update enabled=false：仅 remove
+    st, body = _post(state, "/api/ui/cameras/update",
+                     {"id": "front", "enabled": False})
+    assert st == 200
+    assert body == {"ok": True, "restart_required": True,
+                    "hot_reload": "queued"}
+    record = _wait_hot_terminal(state, "front")
+    assert record == {"op": "remove", "status": "active"}
+    assert [c[0] for c in runtime.calls] == ["add", "remove"]
+
+    # -- update 改名（enabled 切换/改名场景）：remove+add 成对，先摘后装
+    st, body = _post(state, "/api/ui/cameras/create", {
+        "id": "back", "name": "后院", "source_kind": "file",
+        "source": "2026-01-01 09:00:00"})
+    assert st == 200 and body["hot_reload"] == "queued"
+    assert _wait_hot_terminal(state, "back")["status"] == "active"
+    st, body = _post(state, "/api/ui/cameras/update",
+                     {"id": "back", "name": "后院改名"})
+    assert st == 200 and body["hot_reload"] == "queued"
+    record = _wait_hot_terminal(state, "back")
+    assert record == {"op": "update", "status": "active"}
+    assert [c[0] for c in runtime.calls] == \
+        ["add", "remove", "add", "remove", "add"]
+    # 成对的 add 拿的是改名后的完整配置
+    assert runtime.calls[-1][1]["name"] == "后院改名"
+
+    # -- delete：入队 remove
+    st, body = _post(state, "/api/ui/cameras/delete", {"id": "back"})
+    assert st == 200
+    assert body["ok"] is True
+    assert body["restart_required"] is True          # 既有字段零改动
+    assert body["hot_reload"] == "queued"
+    assert set(body.keys()) == {"ok", "restart_required", "hot_reload"}
+    record = _wait_hot_terminal(state, "back")
+    assert record == {"op": "remove", "status": "active"}
+    assert [c[0] for c in runtime.calls] == \
+        ["add", "remove", "add", "remove", "add", "remove"]
+    # 最后一对是 back：remove 摘掉后运行时不再持有它
+    assert runtime.calls[-2][1].get("id") == "back"
+    assert "back" not in runtime.entries
+
+    # 队列收线：懒启单守护线程在队列空后归位（下次入队再起）
+    deadline = time.monotonic() + 5.0
+    while time.monotonic() < deadline and state._camera_op_worker is not None:
+        time.sleep(0.01)
+    assert state._camera_op_worker is None
+    assert list(state._camera_ops_pending) == []
+
+
+def test_camera_hotreload_unavailable_is_restart_required_not_queued(tmp_path):
+    """热加载第二片 (b)：runtime 缺席或缺原语 → hot_reload=restart_required
+    且不入队（空态一律 restart_required，不伪造排队）。"""
+    state = _venue_state(tmp_path)
+    assert state.runtime is None
+
+    st, body = _post(state, "/api/ui/cameras/create", {
+        "id": "front", "name": "门口", "source_kind": "rtsp",
+        "source": "rtsp://example/stream"})
+    assert st == 200
+    assert body["camera"]["restart_required"] is True  # 既有字段零改动
+    assert body["hot_reload"] == "restart_required"
+    assert state.camera_op_status_snapshot() == {}
+    assert state._camera_op_worker is None
+    assert list(state._camera_ops_pending) == []
+
+    st, body = _post(state, "/api/ui/cameras/update",
+                     {"id": "front", "enabled": False})
+    assert st == 200
+    assert body["hot_reload"] == "restart_required"
+
+    # 再加一台，避免「最后一台不可删」守卫拦住 delete 断言
+    st, body = _post(state, "/api/ui/cameras/create", {
+        "id": "back", "name": "后院", "source_kind": "rtsp",
+        "source": "rtsp://example/2"})
+    assert st == 200
+    assert body["hot_reload"] == "restart_required"
+
+    st, body = _post(state, "/api/ui/cameras/delete", {"id": "back"})
+    assert st == 200
+    assert body["hot_reload"] == "restart_required"
+    assert body["restart_required"] is True            # 既有字段零改动
+    assert state.camera_op_status_snapshot() == {}
+
+    # runtime 在但缺 add_camera/remove_camera 原语 → 同样不入队
+    state.runtime = SimpleNamespace(snapshot=lambda: {"cameras": []})
+    st, body = _post(state, "/api/ui/cameras/create", {
+        "id": "back", "name": "后院", "source_kind": "rtsp",
+        "source": "rtsp://example/2"})
+    assert st == 200
+    assert body["hot_reload"] == "restart_required"
+    assert state.camera_op_status_snapshot() == {}
+    assert state._camera_op_worker is None
+
+    # runtime None → 启用行 runtime_status 一律 restart_required；
+    # 停用行（front 已 enabled=False）不带该键（无可热加载对象，
+    # restart_required 提示对停用行是噪声——设计门控）。
+    state.runtime = None
+    st, body = _get(state, "/api/ui/cameras")
+    assert body["cameras"], "档案里已有相机，行不应为空"
+    by_id = {row["id"]: row for row in body["cameras"]}
+    assert by_id["front"].get("runtime_status") is None
+    assert by_id["front"].get("runtime_error") is None
+    assert by_id["back"]["runtime_status"] == "restart_required"
+
+
+def test_camera_hotreload_apply_failure_surfaces_error_code(tmp_path):
+    """热加载第二片 (c)：应用失败 → 终态 failed + 失败原码透出，
+    行内 runtime_status=failed / runtime_error=adapter_failed；
+    绝不造「已生效」。门控期可确定性观察 queued/applying 中态。"""
+    state = _venue_state(tmp_path)
+    runtime = _HotReloadRuntime()
+    runtime.fail_next_add_error = "adapter_failed"
+    state.runtime = runtime
+
+    st, body = _post(state, "/api/ui/cameras/create", {
+        "id": "front", "name": "门口", "source_kind": "rtsp",
+        "source": "rtsp://example/stream"})
+    assert st == 200 and body["hot_reload"] == "queued"
+    record = _wait_hot_terminal(state, "front")
+    assert record == {"op": "add", "status": "failed",
+                      "error": "adapter_failed"}
+    # 失败不进装配：runtime 未持有该相机，行为 runtime_status=failed
+    assert runtime.entries == {}
+    st, body = _get(state, "/api/ui/cameras")
+    row = next(r for r in body["cameras"] if r["id"] == "front")
+    assert row["runtime_status"] == "failed"
+    assert row["runtime_error"] == "adapter_failed"
+
+    # 门控第二台：响应入队后、应用线程被门挡住期间，
+    # 行内中态如实为 queued/applying（不提前报已接入）
+    runtime.fail_next_add_error = None
+    gate = threading.Event()
+    runtime.add_gate = gate
+    st, body = _post(state, "/api/ui/cameras/create", {
+        "id": "second", "name": "二号", "source_kind": "rtsp",
+        "source": "rtsp://example/2"})
+    assert st == 200 and body["hot_reload"] == "queued"
+    # 等应用线程取到该条并被门挡住（第二次 add 调用已发生）
+    deadline = time.monotonic() + 5.0
+    while time.monotonic() < deadline:
+        if len([c for c in runtime.calls if c[0] == "add"]) >= 2:
+            break
+        time.sleep(0.01)
+    assert len([c for c in runtime.calls if c[0] == "add"]) >= 2
+    # 应用线程此刻被门挡在 add_camera 里：懒启单守护线程可见
+    worker = state._camera_op_worker
+    assert worker is not None
+    assert worker.daemon is True
+    assert worker.name == "camera-hotreload"
+    st, body = _get(state, "/api/ui/cameras")
+    row = next(r for r in body["cameras"] if r["id"] == "second")
+    assert row["runtime_status"] in ("queued", "applying")
+    # 失败的 front 保持 failed，不被第二台的热加遮盖（逐相机隔离）
+    row_front = next(r for r in body["cameras"] if r["id"] == "front")
+    assert row_front["runtime_status"] == "failed"
+
+    gate.set()
+    record = _wait_hot_terminal(state, "second")
+    assert record == {"op": "add", "status": "active"}
+    st, body = _get(state, "/api/ui/cameras")
+    row = next(r for r in body["cameras"] if r["id"] == "second")
+    assert row["runtime_status"] == "active"
+    assert row["runtime_error"] is None
+
+
+# ===== 相机热加载第三片：空态 None→runtime 进程内 bootstrap =====
+
+
+class _BootstrapRuntime:
+    """记录 add/remove 调用与成员的最小运行时桩。"""
+
+    def __init__(self, members):
+        self.cameras = list(members)
+        self.calls = []
+
+    def add_camera(self, camera):
+        self.calls.append(("add", camera.get("id")))
+        cid = str(camera.get("id"))
+        self.cameras.append({"id": cid})
+        return {"ok": True, "camera_id": cid}
+
+    def remove_camera(self, camera_id):
+        self.calls.append(("remove", str(camera_id)))
+        self.cameras = [c for c in self.cameras
+                        if str(c.get("id")) != str(camera_id)]
+        return {"ok": True, "camera_id": str(camera_id)}
+
+
+def test_empty_state_bootstrap_first_add_builds_runtime(tmp_path):
+    """空态（runtime None+bootstrap kit）首条 add → kit 全量装配 →
+    op 直接 active（成员已含），state.runtime 已接。"""
+    from scam.event_store import EventStore
+
+    db_path = str(tmp_path / "events.db")
+    EventStore(db_path).close()
+    config_path = str(tmp_path / "cameras.json")
+    with open(config_path, "w", encoding="utf-8") as handle:
+        handle.write(json.dumps({"cameras": [], "l3": {"enabled": False}}))
+    fresh = WorkbenchState(db_path, config_path=config_path)
+    built = {"n": 0}
+
+    def _bootstrap():
+        built["n"] += 1
+        rt = _BootstrapRuntime([{"id": "front"}])
+        fresh.runtime = rt
+        return rt
+
+    fresh.runtime_bootstrap = _bootstrap
+
+    st, body = _post(fresh, "/api/ui/cameras/create", {
+        "id": "front", "name": "门口", "source_kind": "rtsp",
+        "source": "rtsp://example/1"})
+    assert st == 200 and body["hot_reload"] == "queued"
+
+    deadline = time.time() + 5
+    status = None
+    while time.time() < deadline:
+        record = fresh.camera_op_status_snapshot().get("front")
+        if record and record["status"] in ("active", "failed"):
+            status = record["status"]
+            break
+        time.sleep(0.02)
+    assert status == "active", fresh.camera_op_status_snapshot()
+    assert fresh.runtime is not None
+    assert built["n"] == 1
+    # 全量装配已含该相机 → 未再调 add（冗余装配避免）
+    assert fresh.runtime.calls == []
+
+
+def test_empty_state_bootstrap_failure_honest_and_retry(tmp_path):
+    """kit 抛 ConvergenceStartupError → failed+原码、runtime 仍 None；
+    第二条 op（kit 恢复）重试成功。"""
+    from scam.event_store import EventStore
+
+    db_path = str(tmp_path / "events.db")
+    EventStore(db_path).close()
+    config_path = str(tmp_path / "cameras.json")
+    with open(config_path, "w", encoding="utf-8") as handle:
+        handle.write(json.dumps({"cameras": [], "l3": {"enabled": False}}))
+    fresh = WorkbenchState(db_path, config_path=config_path)
+    attempts = {"n": 0}
+
+    def _bootstrap():
+        attempts["n"] += 1
+        if attempts["n"] == 1:
+            from scam.nvr_runtime import ConvergenceStartupError
+            raise ConvergenceStartupError("no_enabled_cameras")
+        rt = _BootstrapRuntime([{"id": "front"}])
+        fresh.runtime = rt
+        return rt
+
+    fresh.runtime_bootstrap = _bootstrap
+
+    st, body = _post(fresh, "/api/ui/cameras/create", {
+        "id": "front", "name": "门口", "source_kind": "rtsp",
+        "source": "rtsp://example/1"})
+    assert st == 200 and body["hot_reload"] == "queued"
+
+    deadline = time.time() + 5
+    record = None
+    while time.time() < deadline:
+        record = fresh.camera_op_status_snapshot().get("front")
+        if record and record["status"] in ("active", "failed"):
+            break
+        time.sleep(0.02)
+    assert record is not None and record["status"] == "failed"
+    assert "no_enabled_cameras" in (record.get("error") or "")
+    assert fresh.runtime is None
+
+    # 第二条 op：kit 恢复 → 重试成功 → active
+    st, body = _post(fresh, "/api/ui/cameras/create", {
+        "id": "front2", "name": "后院", "source_kind": "rtsp",
+        "source": "rtsp://example/2"})
+    assert st == 200 and body["hot_reload"] == "queued"
+    deadline = time.time() + 5
+    record = None
+    while time.time() < deadline:
+        record = fresh.camera_op_status_snapshot().get("front2")
+        if record and record["status"] in ("active", "failed"):
+            break
+        time.sleep(0.02)
+    assert record is not None and record["status"] == "active"
+    assert fresh.runtime is not None
+    assert attempts["n"] == 2

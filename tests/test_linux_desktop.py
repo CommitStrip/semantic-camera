@@ -3781,13 +3781,13 @@ def test_devices_add_wizard_create_failure_blocks_done_and_recovers(qt_app):
 # ===== 首页「最近事件」时间线（产品代码已落 74eb62ff/c9127d4a；本节为补测）=====
 
 
-def _ready_home_snapshot(recent_events):
+def _ready_home_snapshot(recent_events, attention=None):
     """首页刷新 worker 快照的最小 ready 形状（_apply_snapshot 全键 .get 容错）。"""
     return {
         "ready": {"status": "ready"},
         "cameras": [],
         "summary": None,
-        "attention": [],
+        "attention": list(attention or []),
         "frames": {},
         "recent_events": recent_events,
     }
@@ -3995,3 +3995,1612 @@ def test_event_row_format_pinned_and_honest_gaps():
             {"t_start": 1765411200, "camera_name": "Cam", "state": "closed"}
         ),
     )
+
+
+def test_desktop_api_attention_limit_passthrough():
+    """attention limit=服务器既有 query 参数纯透传；缺省不带 query（同旧路径）。"""
+    seen: list[str] = []
+
+    def _requester(method: str, path: str) -> tuple[int, bytes]:
+        seen.append(path)
+        if path.startswith("/api/ui/attention"):
+            return 200, json.dumps({"events": [
+                {"event_id": "ev-1", "camera": "门口"},
+                {"event_id": "ev-2", "camera": "后院"},
+            ]}).encode("utf-8")
+        return 404, b""
+
+    api = ld.DesktopApi(requester=_requester)
+    rows = api.attention(limit=20)
+    assert seen[-1] == "/api/ui/attention?limit=20"
+    assert [r["event_id"] for r in rows] == ["ev-1", "ev-2"]
+    api.attention()
+    assert seen[-1] == "/api/ui/attention"
+    # 夹取到服务器合同 1..20
+    api.attention(limit=99)
+    assert seen[-1] == "/api/ui/attention?limit=20"
+    api.attention(limit=0)
+    assert seen[-1] == "/api/ui/attention?limit=1"
+
+
+def test_topbar_bell_count_visibility_and_disabled(qt_app):
+    """铃铛：0 条禁用灰、>0 红调显「需要关注 N」；快照驱动。"""
+    copy_dict = ld._load_copy()
+    api = _recent_events_requester([], {})
+    MainWindow = ld.get_main_window_class()
+    win = MainWindow(api=api, copy_dict=copy_dict, auto_refresh=False)
+    try:
+        assert win.bell_btn.isEnabled() is False
+        assert win.bell_btn.property("has_attention") == "false"
+        win._apply_snapshot(
+            _ready_home_snapshot(
+                [],
+                attention=[{"event_id": "ev-9", "camera": "门口"}],
+            )
+        )
+        assert win.bell_btn.isEnabled() is True
+        assert win.bell_btn.property("has_attention") == "true"
+        assert win.bell_btn.text() == "%s 1" % copy_dict["desktop"]["bellTip"]
+        assert win._attention_rows[0]["event_id"] == "ev-9"
+        win._apply_snapshot(
+            _ready_home_snapshot([], attention=[])
+        )
+        assert win.bell_btn.isEnabled() is False
+        assert win.bell_btn.property("has_attention") == "false"
+        assert win.bell_btn.text() == copy_dict["desktop"]["bellTip"]
+    finally:
+        win.close()
+
+
+def test_bell_click_switches_to_events_and_focuses_first_attention(qt_app):
+    """铃铛点击（真实鼠标路径）→ 切事件页并直达最新需要关注事件。"""
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    items = [
+        {"event_id": "ev-88", "t_start": "2026-12-11T10:00:00",
+         "camera_name": "门口", "text": "前"},
+        {"event_id": "ev-77", "t_start": "2026-12-11T09:00:00",
+         "camera_name": "后院", "text": "后"},
+    ]
+    api = _recent_events_requester(
+        items,
+        {"ev-77": {"event_id": "ev-77", "state": "closed"},
+         "ev-88": {"event_id": "ev-88", "state": "closed"}},
+    )
+    MainWindow = ld.get_main_window_class()
+    win = MainWindow(api=api, copy_dict=ld._load_copy(), auto_refresh=False)
+    try:
+        win._apply_snapshot(
+            _ready_home_snapshot(
+                [],
+                attention=[
+                    {"event_id": "ev-77", "camera": "后院"},
+                    {"event_id": "ev-88", "camera": "门口"},
+                ],
+            )
+        )
+        assert win.content_stack.currentIndex() == 0
+        QTest.mouseClick(win.bell_btn, Qt.MouseButton.LeftButton)
+        assert win.content_stack.currentIndex() == 2
+        assert win._active_nav == "events"
+        cur = win.events_page.event_list.currentItem()
+        assert cur is not None
+        assert str(cur.data(Qt.ItemDataRole.UserRole)) == "ev-77"
+
+        # 无 attention 行时点击不动作（不切页、不选中）
+        win._switch_nav("home")
+        win.events_page.event_list.setCurrentRow(-1)
+        win._apply_snapshot(_ready_home_snapshot([], attention=[]))
+        QTest.mouseClick(win.bell_btn, Qt.MouseButton.LeftButton)
+        assert win.content_stack.currentIndex() == 0
+        assert win.events_page.event_list.currentRow() == -1
+    finally:
+        win.close()
+
+
+def test_desktop_bell_tip_copy_pinned():
+    """desktop.bellTip 钉值（纯新增键）。"""
+    assert ld._load_copy()["desktop"]["bellTip"] == "需要关注"
+
+
+# ==================================================================
+# 关注区域圈选编辑器（ZonesEditorDialog / DesktopApi.zones_raw+save_zones）
+# ==================================================================
+
+
+def _zone_config_payload():
+    """GET /api/zones/<cam> 的真实 payload 形态（grid/zones/runtime/revision）。"""
+    return {
+        "camera": "cam-a",
+        "grid": {"rows": 6, "cols": 8},
+        "zones": [
+            {"id": "gate", "name": "门口", "cells": [1, 5, 9], "severity": "high"},
+            {"id": "yard", "name": "后院", "cells": [20]},
+        ],
+        "zone_source": "db:zones.sqlite3",
+        "runtime": "active",
+        "revision": 7,
+        "pending": False,
+    }
+
+
+def _zones_requester(config="UNSET", frame=b"NOFRAME"):
+    """GET 注入：/api/zones/cam-a 与 /api/frame/cam-a；config=None → 404 原码。"""
+
+    def _requester(method: str, path: str) -> tuple[int, bytes]:
+        assert method == "GET"
+        if path == "/api/zones/cam-a":
+            if config is None:
+                return 404, json.dumps({"error": "camera not found"}).encode("utf-8")
+            return 200, json.dumps(config).encode("utf-8")
+        if path == "/api/frame/cam-a" or path.startswith("/api/frame/cam-a?"):
+            if frame is None:
+                return 404, b""
+            if frame != b"NOFRAME":
+                return 200, frame
+            return 404, b""
+        raise OSError("connection refused")
+
+    return _requester
+
+
+def _tiny_png_bytes() -> bytes:
+    """合成 4×4 PNG（QPixmap 序列化；需 qt_app 已就绪）。"""
+    from PySide6.QtCore import QBuffer
+    from PySide6.QtGui import QPixmap
+
+    pix = QPixmap(4, 4)
+    pix.fill()
+    buf = QBuffer()
+    buf.open(QBuffer.OpenModeFlag.WriteOnly)
+    pix.save(buf, "PNG")
+    return bytes(buf.data())
+
+
+def _make_zones_editor(qt_app, config=None, frame=b"NOFRAME", post_result=None):
+    """经 DevicesPage._build_zones_editor 构建编辑器（真实 DesktopApi 注入）。"""
+    posted: list[tuple[str, dict]] = []
+
+    def _poster(path, body, payload):
+        posted.append((path, json.loads(body.decode("utf-8"))))
+        if post_result is None:
+            return 200, json.dumps({"ok": True, "runtime": "queued"}).encode("utf-8")
+        status, data = post_result
+        return status, json.dumps(data).encode("utf-8")
+
+    api = ld.DesktopApi(requester=_zones_requester(config, frame), poster=_poster)
+    page = ld.get_devices_page_class()(api, ld.States(ld._load_copy()))
+    editor = page._build_zones_editor("cam-a")
+    return page, editor, posted
+
+
+def test_desktop_api_save_zones_body_pin_and_error_branches():
+    """save_zones：POST /api/zones/save body 钉值（含/不含 expected_revision）；
+    400/503 原样透传；poster 抛异常 → (0, None)。"""
+    posted: list[tuple[str, bytes, dict]] = []
+
+    def _poster(path, body, payload):
+        posted.append((path, body, payload))
+        return 200, json.dumps({"ok": True}).encode("utf-8")
+
+    api = ld.DesktopApi(poster=_poster)
+    zones = [{"id": "z1", "name": "n", "cells": [1, 2]}]
+    status, data = api.save_zones("cam-a", zones)
+    assert status == 200 and data == {"ok": True}
+    path, body, payload = posted[-1]
+    assert path == "/api/zones/save"
+    assert body == json.dumps(
+        {"camera": "cam-a", "zones": [{"id": "z1", "name": "n", "cells": [1, 2]}]},
+        ensure_ascii=False,
+    ).encode("utf-8")
+    assert payload == {"camera": "cam-a", "zones": zones}
+
+    api.save_zones("cam-a", zones, expected_revision=7)
+    _, body, _ = posted[-1]
+    assert json.loads(body.decode("utf-8")) == {
+        "camera": "cam-a",
+        "zones": zones,
+        "expected_revision": 7,
+    }
+
+    def _poster_400(path, body, payload):
+        return 400, json.dumps({"error": "invalid_zones"}).encode("utf-8")
+
+    def _poster_503(path, body, payload):
+        return 503, json.dumps({"error": "db_unavailable"}).encode("utf-8")
+
+    status, data = ld.DesktopApi(poster=_poster_400).save_zones("cam-a", zones)
+    assert status == 400 and data == {"error": "invalid_zones"}
+    status, data = ld.DesktopApi(poster=_poster_503).save_zones("cam-a", zones)
+    assert status == 503 and data == {"error": "db_unavailable"}
+
+    def _poster_boom(path, body, payload):
+        raise OSError("connection refused")
+
+    status, data = ld.DesktopApi(poster=_poster_boom).save_zones("cam-a", zones)
+    assert status == 0 and data is None
+
+
+def test_desktop_api_zones_raw_passthrough():
+    """zones_raw：200 配置原样、404 error 原样、网络异常 (0, None)、空 id (0, None)。"""
+    config = _zone_config_payload()
+    api = ld.DesktopApi(requester=_zones_requester(config))
+    status, payload = api.zones_raw("cam-a")
+    assert status == 200 and payload == config
+    assert api.zones("cam-a") == config  # 既有 zones() 行为不回归
+
+    api404 = ld.DesktopApi(requester=_zones_requester(None))
+    status, payload = api404.zones_raw("cam-a")
+    assert status == 404 and payload == {"error": "camera not found"}
+
+    def _boom(method, path):
+        raise OSError("connection refused")
+
+    status, payload = ld.DesktopApi(requester=_boom).zones_raw("cam-a")
+    assert status == 0 and payload is None
+    status, payload = ld.DesktopApi(requester=_boom).zones_raw("")
+    assert status == 0 and payload is None
+
+
+def test_zones_editor_renders_loaded_config_and_highlight(qt_app):
+    """注入 requester 渲染真实 zone_config：网格尺寸/既有 cells 高亮/未识别键
+    保留/无帧灰底注记，不造假帧。"""
+    png = _tiny_png_bytes()
+    config = _zone_config_payload()
+    page, editor, _posted = _make_zones_editor(qt_app, config, frame=png)
+    try:
+        assert editor.windowTitle() == ld._load_copy()["devices"]["detailZones"]
+        assert editor._editable is True
+        assert editor._rows == 6 and editor._cols == 8
+        grid = editor._refs["grid"]
+        assert grid.rows == 6 and grid.cols == 8
+        # 既有区域 0 选中：cells {1,5,9} 高亮，区域 1 淡显 {20}。
+        assert grid._members_by_zone == {0: {1, 5, 9}, 1: {20}}
+        assert grid._selected == 0
+        assert editor._selected == 0
+        # 未识别键 severity 原样保留在模型与 payload。
+        assert editor._zones[0]["severity"] == "high"
+        assert editor._snapshot_runtime == "active"
+        assert editor._snapshot_revision == 7
+        # 列表两行，首行含名称与格数词条。
+        lst = editor._refs["list"]
+        assert lst.count() == 2
+        assert "门口" in lst.item(0).text()
+        assert ld._load_copy()["devices"]["zoneCells"].format(n=3) in lst.item(0).text()
+        # 有帧：帧注记为空；画布持有真实位图。
+        assert editor._refs["frame_note"].text() == ""
+        assert grid._pixmap is not None
+        # 快照 revision int → 保存透传 expected_revision=7（save 分支单测另锁）。
+        assert editor.build_payload()[0]["cells"] == [1, 5, 9]
+    finally:
+        editor.close()
+        page.close()
+
+    # 无帧：灰底注记 devices.readFailed，不造假帧，照样可编辑。
+    page2, editor2, _p2 = _make_zones_editor(qt_app, config, frame=None)
+    try:
+        assert editor2._refs["frame_note"].text() == (
+            ld._load_copy()["devices"]["readFailed"]
+        )
+        assert editor2._refs["grid"]._pixmap is None
+        assert editor2._editable is True
+    finally:
+        editor2.close()
+        page2.close()
+
+
+def test_zones_editor_toggle_and_save_full_payload(qt_app):
+    """程序化 toggle 格子 → 保存 payload 整份含未改动区域与未识别键
+    （severity 原样带回），body 钉值含 expected_revision=快照 revision。"""
+    config = _zone_config_payload()
+    page, editor, posted = _make_zones_editor(qt_app, config)
+    try:
+        # 选中区域 0（载入默认）：+2、-9 → cells [1,2,5]。
+        editor._toggle_cell(2)
+        editor._toggle_cell(9)
+        assert editor._zones[0]["cells"] == [1, 2, 5]
+        # 区域 1 未动。
+        assert editor._zones[1]["cells"] == [20]
+
+        editor._save()
+        assert len(posted) == 1
+        path, body = posted[0]
+        assert path == "/api/zones/save"
+        assert body == {
+            "camera": "cam-a",
+            # 整份提交：两行都在；除 cells 外其余键（含 severity）原样保留。
+            "zones": [
+                {"id": "gate", "name": "门口", "cells": [1, 2, 5], "severity": "high"},
+                {"id": "yard", "name": "后院", "cells": [20]},
+            ],
+            "expected_revision": 7,
+        }
+        # runtime=active 快照 → 已保存并关闭。
+        assert editor.was_saved is True
+        from PySide6.QtWidgets import QDialog
+
+        assert editor.result() == QDialog.DialogCode.Accepted
+        assert editor._refs["status"].text() == (
+            ld._load_copy()["devices"]["detailSaved"]
+        )
+    finally:
+        editor.close()
+        page.close()
+
+
+def test_zones_editor_add_delete_rename_zone(qt_app):
+    """新增区域默认 id 唯一 zone-N、可改名；删除区域后 payload 不含该行。"""
+    config = _zone_config_payload()
+    config["zones"] = [{"id": "zone-1", "name": "旧区", "cells": [3]}]
+    page, editor, posted = _make_zones_editor(qt_app, config)
+    try:
+        editor._add_zone()
+        # zone-1 已占用 → 新 id 唯一为 zone-2，且新行自动选中。
+        assert editor._zones[-1]["id"] == "zone-2"
+        assert editor._selected == 1
+        editor._toggle_cell(11)
+        editor._refs["name_input"].setText("禁区")
+        assert editor._zones[-1]["name"] == "禁区"
+        # 选中行 0 删除 zone-1。
+        editor._refs["list"].setCurrentRow(0)
+        editor._delete_zone()
+        assert [z["id"] for z in editor._zones] == ["zone-2"]
+        editor._save()
+        _, body = posted[-1]
+        assert body["zones"] == [{"id": "zone-2", "name": "禁区", "cells": [11]}]
+    finally:
+        editor.close()
+        page.close()
+
+    # 空列表新增 → zone-1。
+    empty = _zone_config_payload()
+    empty["zones"] = []
+    page2, editor2, _posted2 = _make_zones_editor(qt_app, empty)
+    try:
+        assert editor2._selected is None
+        assert editor2._refs["hint"].text() == (
+            ld._load_copy()["desktop"]["zonesEmpty"]
+        )
+        editor2._add_zone()
+        assert editor2._zones[0]["id"] == "zone-1"
+        assert editor2._selected == 0
+    finally:
+        editor2.close()
+        page2.close()
+
+
+def test_zones_editor_get_failure_not_editable(qt_app):
+    """GET 失败/404：对话框内如实显示 error 原码、不可编辑、不造网格不造数据。"""
+    page, editor, posted = _make_zones_editor(qt_app, None)
+    try:
+        assert editor._editable is False
+        assert editor._zones == []
+        assert editor._refs.get("grid") is None  # 不画网格（不造数据）
+        status_text = editor._refs["status"].text()
+        assert status_text == (
+            ld._load_copy()["desktop"]["zonesLoadFail"] + "camera not found"
+        )
+        # 保存/新增/删除/圈选全部拒绝，不发 POST。
+        editor._save()
+        editor._add_zone()
+        editor._delete_zone()
+        editor._toggle_cell(1)
+        assert posted == []
+        # 失败态不构建编辑控件（只有错误行与关闭键）。
+        assert "save_btn" not in editor._refs
+        assert "add_btn" not in editor._refs
+        assert "list" not in editor._refs
+        assert "close_btn" in editor._refs
+    finally:
+        editor.close()
+        page.close()
+
+    # 网络中断：HTTP 0 如实显示（body 无 error 时按状态显示）。
+    def _boom(method, path):
+        raise OSError("connection refused")
+
+    api = ld.DesktopApi(requester=_boom)
+    page2 = ld.get_devices_page_class()(api, ld.States(ld._load_copy()))
+    editor2 = page2._build_zones_editor("cam-a")
+    try:
+        assert editor2._editable is False
+        assert editor2._refs["status"].text() == (
+            ld._load_copy()["desktop"]["zonesLoadFail"] + "HTTP 0"
+        )
+    finally:
+        editor2.close()
+        page2.close()
+
+
+def test_zones_editor_save_failure_keeps_edits_shows_raw_error(qt_app):
+    """保存 400/503：显示服务器 error 原码、保留未保存编辑不关闭；可再试。"""
+    config = _zone_config_payload()
+    page, editor, posted = _make_zones_editor(
+        qt_app, config, post_result=(400, {"error": "invalid_zones"})
+    )
+    try:
+        editor.show()
+        editor._toggle_cell(2)
+        editor._save()
+        assert editor.isVisible() is True  # 不关闭
+        assert editor.result() != 1  # 非 Accepted
+        assert editor.was_saved is False
+        assert editor._zones[0]["cells"] == [1, 2, 5, 9]  # 编辑保留
+        assert editor._refs["status"].text() == (
+            ld._load_copy()["desktop"]["zonesSaveFail"] + "invalid_zones"
+        )
+        # 编辑保留：可再次保存（重试发第二次 POST）。
+        editor._save()
+        assert len(posted) == 2
+    finally:
+        editor.close()
+        page.close()
+
+    page2, editor2, _posted2 = _make_zones_editor(
+        qt_app, config, post_result=(503, {"error": "db_unavailable"})
+    )
+    try:
+        editor2.show()
+        editor2._save()
+        assert editor2.isVisible() is True
+        assert editor2._refs["status"].text() == (
+            ld._load_copy()["desktop"]["zonesSaveFail"] + "db_unavailable"
+        )
+        assert editor2.was_saved is False
+    finally:
+        editor2.close()
+        page2.close()
+
+
+def test_zones_editor_restart_required_hint_after_save(qt_app):
+    """快照 runtime=restart_required：保存成功后对话框内提示重启生效并保持
+    打开（复用 settings.restartRequired 词条）；revision None → 不带
+    expected_revision。"""
+    config = _zone_config_payload()
+    config["runtime"] = "restart_required"
+    config["revision"] = None
+    page, editor, posted = _make_zones_editor(qt_app, config)
+    try:
+        editor.show()
+        editor._toggle_cell(4)
+        editor._save()
+        assert editor.was_saved is True
+        assert editor.isVisible() is True  # 保持打开由用户关闭
+        assert editor.result() != 1
+        assert editor._refs["status"].text() == (
+            ld._load_copy()["settings"]["restartRequired"]
+        )
+        _, body = posted[-1]
+        assert "expected_revision" not in body  # revision None → 不透传该键
+    finally:
+        editor.close()
+        page.close()
+
+
+def test_devices_detail_zones_edit_entry(qt_app):
+    """详情对话框关注区域小节：只读列表保留 + 「编辑圈选」按钮；编辑器经
+    _build_zones_editor 可构建并加载快照（exec 入口不在测试中阻塞）。"""
+    copy_dict = ld._load_copy()
+    row = {"id": "cam-a", "name": "门口", "named": True, "state": "online",
+           "online": True, "today_events": 1}
+
+    class _ZonesStubApi(_DevicesStubApi):
+        """在既有设备页桩上补 zones_raw/save_zones（圈选编辑器数据面）。"""
+
+        def __init__(self, rows):
+            super().__init__(rows)
+            self.saved = []
+
+        def zones_raw(self, camera_id):
+            return 200, _zone_config_payload()
+
+        def save_zones(self, camera_id, zones, expected_revision=None):
+            self.saved.append((camera_id, zones, expected_revision))
+            return 200, {"ok": True}
+
+        def frame_bytes(self, cam):
+            return None
+
+    api = _ZonesStubApi([row])
+    page = ld.get_devices_page_class()(api, ld.States(copy_dict))
+    page.reload_rows()
+    try:
+        dialog = page._build_detail_dialog(page.rows[0])
+        from PySide6.QtWidgets import QLabel, QPushButton
+
+        btns = [b for b in dialog.findChildren(QPushButton)
+                if b.text() == copy_dict["desktop"]["zonesEdit"]]
+        assert len(btns) == 1
+        # 只读列表仍显示既有区域（名称 (格数)）。
+        labels = [l.text() for l in dialog.findChildren(QLabel)]
+        assert any("门口 (3)" in t for t in labels)
+        dialog.close()
+
+        editor = page._build_zones_editor("cam-a")
+        try:
+            assert editor._editable is True
+            assert [z["id"] for z in editor._zones] == ["gate", "yard"]
+            editor._save()
+            assert len(api.saved) == 1
+            cam, zones, rev = api.saved[0]
+            assert cam == "cam-a" and rev == 7
+            assert [z["id"] for z in zones] == ["gate", "yard"]
+        finally:
+            editor.close()
+    finally:
+        page.close()
+
+
+def test_copy_desktop_zones_editor_keys_pinned():
+    """desktop.zones* 六键钉值（纯新增）；复用键零改动；消费键在桌面源码出现。"""
+    copy_dict = ld._load_copy()
+    desktop = copy_dict["desktop"]
+    assert desktop["zonesEdit"] == "编辑圈选"
+    assert desktop["zonesAdd"] == "新增区域"
+    assert desktop["zonesDelete"] == "删除区域"
+    assert desktop["zonesEmpty"] == (
+        "还没有关注区域，点「新增区域」后在左侧画面上圈选。"
+    )
+    assert desktop["zonesLoadFail"] == "关注区域读取失败："
+    assert desktop["zonesSaveFail"] == "保存失败："
+    # 复用键零改动。
+    assert copy_dict["settings"]["restartRequired"] == "已保存，重启分析服务后生效。"
+    assert copy_dict["devices"]["zoneCells"] == "{n} 格"
+    assert copy_dict["devices"]["readFailed"] == "暂时读不到画面"
+    # 渲染消费键在桌面源码中出现（被消费，非死键）。
+    source_text = Path(ld.__file__).read_text(encoding="utf-8")
+    for key in (
+        "desktop.zonesEdit",
+        "desktop.zonesAdd",
+        "desktop.zonesDelete",
+        "desktop.zonesEmpty",
+        "desktop.zonesLoadFail",
+        "desktop.zonesSaveFail",
+        "settings.restartRequired",
+    ):
+        assert f'"{key}"' in source_text, key
+    for method in ("def zones_raw", "def save_zones", "ZonesEditorDialog"):
+        assert method in source_text, method
+
+
+# ===== understanding 写路径（learning 块展开 + 误报标记）=====
+
+
+def test_desktop_api_feedback_passthrough_body():
+    """feedback 只携带非 None 字段、路径钉值；响应 tuple 原样返回。"""
+    seen: list[tuple[str, str, bytes]] = []
+
+    def _requester(method: str, path: str) -> tuple[int, bytes]:
+        raise AssertionError("feedback 必须走 _post_json；GET 不应发生")
+
+    class _CaptureApi(ld.DesktopApi):
+        def _post_json(self, path, body):
+            seen.append((path, json.dumps(body), b""))
+            return 200, {"ok": True, "status": "recorded"}
+
+    api = _CaptureApi(requester=_requester)
+    status, data = api.feedback(
+        "ev-1", misreport=True, request_id="desktop-misreport-ev-1-1"
+    )
+    assert status == 200 and data["status"] == "recorded"
+    path, body, _ = seen[-1]
+    assert path == "/api/v2/events/feedback"
+    parsed = json.loads(body)
+    assert parsed == {
+        "event_id": "ev-1",
+        "misreport": True,
+        "request_id": "desktop-misreport-ev-1-1",
+    }
+    api.feedback("ev-2")
+    assert json.loads(seen[-1][1]) == {"event_id": "ev-2"}
+
+
+def _learning_requester(misreport_after_post=False, post_result=(200, {"ok": True, "status": "recorded"})):
+    """learning 测试共用路由：列表 1 事件 + detail（POST 后 misreport 翻转）。"""
+    state = {"misreport": False, "posts": []}
+
+    def _requester(method: str, path: str) -> tuple[int, bytes]:
+        if path == "/api/ui/cameras":
+            return 200, json.dumps([]).encode("utf-8")
+        if path == "/api/ui/events" or path.startswith("/api/ui/events?"):
+            return 200, json.dumps({"items": [
+                {"event_id": "ev-9", "t_start": "2026-12-12T01:00:00",
+                 "camera_name": "门口", "text": "t"}], "next_cursor": None,
+            }).encode("utf-8")
+        if path.startswith("/api/ui/events/ev-9"):
+            detail = {
+                "event_id": "ev-9",
+                "learning": {
+                    "quiet": True,
+                    "label": "误报学习完成",
+                    "display_name": "门口误报",
+                    "misreport": state["misreport"],
+                },
+            }
+            return 200, json.dumps(detail).encode("utf-8")
+        if path == "/api/v2/events/feedback":
+            state["posts"].append(json.loads("{}"))
+            if misreport_after_post:
+                state["misreport"] = True
+            return post_result
+        return 404, b""
+
+    # posts 内容由 _CaptureApi 侧记录（requester 只见 GET）
+    return _requester, state
+
+
+def test_learning_block_renders_fields_and_idempotent_button(qt_app):
+    """learning 块真实展开：四字段如实、按钮态幂等；块缺席不造块。"""
+    from PySide6.QtWidgets import QLabel, QPushButton
+
+    copy_dict = ld._load_copy()
+    EventsPage = ld.get_events_page_class()
+    requester, _state = _learning_requester()
+    api = ld.DesktopApi(requester=requester)
+    page = EventsPage(api=api, copy=copy_dict)
+    try:
+        page._render_detail(
+            {
+                "event_id": "ev-9",
+                "learning": {
+                    "quiet": True,
+                    "label": "误报学习完成",
+                    "display_name": "门口误报",
+                    "misreport": False,
+                },
+            },
+            event_id="ev-9",
+        )
+        title = page.findChild(QLabel, "DetailBlock_learning")
+        assert title is not None and title.text() == copy_dict["desktop"]["learnTitle"]
+        fields = page.findChild(QLabel, "DetailBlock_learning_fields")
+        assert fields is not None
+        assert "安静" in fields.text()
+        assert "误报学习完成" in fields.text()
+        assert "门口误报" in fields.text()
+        btn = page.findChild(QPushButton, "MisreportBtn")
+        assert btn is not None and btn.isEnabled()
+        assert btn.text() == copy_dict["desktop"]["misreportMark"]
+
+        # misreport=true → 按钮禁用转「已标记误报」（诚实幂等）
+        page2 = EventsPage(api=api, copy=copy_dict)
+        page2.setParent(page)
+        page2._render_detail(
+            {"event_id": "ev-9",
+             "learning": {"misreport": True}},
+            event_id="ev-9",
+        )
+        btn2 = page2.findChild(QPushButton, "MisreportBtn")
+        assert btn2 is not None and btn2.isEnabled() is False
+        assert btn2.text() == copy_dict["desktop"]["misreportMarked"]
+
+        # learning 缺席（新事件）→ 块仍在（标题+按钮=写入口）但无字段行
+        # 不造数据（设计修正：首次误报标记必须有入口）
+        page3 = EventsPage(api=api, copy=copy_dict)
+        page3.setParent(page)
+        page3._render_detail({"event_id": "ev-9"}, event_id="ev-9")
+        title3 = page3.findChild(QLabel, "DetailBlock_learning")
+        assert title3 is not None
+        assert page3.findChild(QLabel, "DetailBlock_learning_fields") is None
+        btn3 = page3.findChild(QPushButton, "MisreportBtn")
+        assert btn3 is not None and btn3.isEnabled()
+        assert btn3.text() == copy_dict["desktop"]["misreportMark"]
+    finally:
+        page.close()
+
+
+def test_misreport_click_posts_and_refreshes_detail(qt_app):
+    """真实左键点击标记误报 → POST body 钉值 → 成功后重拉详情按钮转已标记。"""
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QApplication, QPushButton
+
+    posts: list[dict] = []
+    state = {"misreport": False}
+
+    def _requester(method: str, path: str) -> tuple[int, bytes]:
+        if path == "/api/ui/cameras":
+            return 200, json.dumps([]).encode("utf-8")
+        if path == "/api/ui/events" or path.startswith("/api/ui/events?"):
+            return 200, json.dumps({"items": [
+                {"event_id": "ev-9", "t_start": "2026-12-12T01:00:00",
+                 "camera_name": "门口", "text": "t"}], "next_cursor": None,
+            }).encode("utf-8")
+        if path.startswith("/api/ui/events/ev-9"):
+            return 200, json.dumps({
+                "event_id": "ev-9",
+                "learning": {"misreport": state["misreport"]},
+            }).encode("utf-8")
+        if path == "/api/v2/events/feedback":
+            return 404, b""  # 由 _CaptureApi 接管 POST，不会到这里
+        return 404, b""
+
+    class _CaptureApi(ld.DesktopApi):
+        def _post_json(self, path, body):
+            posts.append({"path": path, **body})
+            state["misreport"] = True  # 成功后详情翻转
+            return 200, {"ok": True, "status": "recorded"}
+
+    copy_dict = ld._load_copy()
+    EventsPage = ld.get_events_page_class()
+    page = EventsPage(api=_CaptureApi(requester=_requester), copy=copy_dict)
+    try:
+        page.populate_cameras()
+        page.load_events()
+        page.event_list.setCurrentRow(0)
+        btn = page.findChild(QPushButton, "MisreportBtn")
+        assert btn is not None and btn.isEnabled()
+        QTest.mouseClick(btn, Qt.MouseButton.LeftButton)
+        QApplication.processEvents()
+        deadline = time.time() + 5
+        while time.time() < deadline:
+            QApplication.processEvents()
+            btn = page.findChild(QPushButton, "MisreportBtn")
+            if btn is not None and not btn.isEnabled():
+                break
+            time.sleep(0.02)
+        assert len(posts) == 1
+        assert posts[0]["path"] == "/api/v2/events/feedback"
+        assert posts[0]["event_id"] == "ev-9"
+        assert posts[0]["misreport"] is True
+        assert str(posts[0]["request_id"]).startswith("desktop-misreport-ev-9-")
+        # 详情已重拉：learning.misreport=True → 按钮禁用转已标记
+        btn = page.findChild(QPushButton, "MisreportBtn")
+        assert btn is not None and btn.isEnabled() is False
+        assert btn.text() == copy_dict["desktop"]["misreportMarked"]
+    finally:
+        page.close()
+
+
+def test_misreport_failure_shows_raw_code_and_reenables(qt_app):
+    """409/网络失败：行内「标记失败：<原码>」、按钮恢复可用、不造成功。
+
+    POST 走独立 _poster 注入点（_requester 只覆盖 GET）。
+    """
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QApplication, QLabel, QPushButton
+
+    copy_dict = ld._load_copy()
+    EventsPage = ld.get_events_page_class()
+
+    def _poster(path, body, payload):
+        assert path == "/api/v2/events/feedback"
+        assert payload["misreport"] is True
+        return 409, json.dumps({"error": "request_id_conflict"}).encode(
+            "utf-8"
+        )
+
+    page = EventsPage(
+        api=ld.DesktopApi(requester=_learning_requester()[0], poster=_poster),
+        copy=copy_dict,
+    )
+    try:
+        page.show()
+        page._render_detail(
+            {"event_id": "ev-9",
+             "learning": {"misreport": False}},
+            event_id="ev-9",
+        )
+        btn = page.findChild(QPushButton, "MisreportBtn")
+        assert btn is not None
+        QTest.mouseClick(btn, Qt.MouseButton.LeftButton)
+        QApplication.processEvents()
+        deadline = time.time() + 5
+        status_label = None
+        while time.time() < deadline:
+            QApplication.processEvents()
+            status_label = page.findChild(QLabel, "MisreportStatus")
+            if status_label is not None and status_label.isVisible():
+                break
+            time.sleep(0.02)
+        assert status_label is not None and status_label.isVisible()
+        assert status_label.text() == (
+            copy_dict["desktop"]["misreportFail"] + "request_id_conflict"
+        )
+        btn = page.findChild(QPushButton, "MisreportBtn")
+        assert btn is not None and btn.isEnabled() is True
+    finally:
+        page.close()
+
+
+def test_desktop_learn_copy_keys_pinned():
+    """desktop learning/误报五键钉值（纯新增）。"""
+    c = ld._load_copy()
+    assert c["desktop"]["learnTitle"] == "学习与误报"
+    assert c["desktop"]["learnQuiet"] == "安静"
+    assert c["desktop"]["misreportMark"] == "标记为误报"
+    assert c["desktop"]["misreportMarked"] == "已标记误报"
+    assert c["desktop"]["misreportFail"] == "标记失败："
+
+
+# ------------------------------------------------------------------ 设置高级子页（首刀）
+
+
+class _AdvancedStubApi:
+    """高级页测试桩：health/models/capabilities 注入返回值并计数调用。
+
+    返回值设为 Exception 实例时抛出（验证渲染层容错）。
+    """
+
+    def __init__(self, health=None, models=None, capabilities=None):
+        self.health_result = health if health is not None else (
+            200, {"cameras": [], "count": 0, "recording": []})
+        self.models_result = models if models is not None else (
+            200, {"schema": "scam.models/v1", "models": []})
+        self.capabilities_result = capabilities if capabilities is not None else (
+            200, {"schema": "scam.capabilities/v1", "items": []})
+        self.calls = {"health": 0, "models": 0, "capabilities": 0}
+
+    def health(self):
+        self.calls["health"] += 1
+        if isinstance(self.health_result, Exception):
+            raise self.health_result
+        return self.health_result
+
+    def models(self):
+        self.calls["models"] += 1
+        if isinstance(self.models_result, Exception):
+            raise self.models_result
+        return self.models_result
+
+    def capabilities(self):
+        self.calls["capabilities"] += 1
+        if isinstance(self.capabilities_result, Exception):
+            raise self.capabilities_result
+        return self.capabilities_result
+
+
+def test_copy_desktop_advanced_back_key_pinned():
+    """desktop.advancedBack 新键钉值（纯新增；「‹」方向符号由界面拼接不入词表）。"""
+    c = ld._load_copy()
+    assert c["desktop"]["advancedBack"] == "返回设置"
+    # 入口按钮复用既有 settings.navAdvanced（web 布局合同键，钉值不动）
+    assert c["settings"]["navAdvanced"] == "高级"
+
+
+def test_desktop_api_advanced_health_models_capabilities_paths_and_failures():
+    """DesktopApi.health/models/capabilities：GET 路径钉值 + 失败分支原样透传。"""
+    seen: list[str] = []
+
+    def _requester(method: str, path: str) -> tuple[int, bytes]:
+        assert method == "GET"
+        seen.append(path)
+        if path == "/api/health":
+            return 200, json.dumps(
+                {"cameras": [], "count": 1, "recording": []}
+            ).encode("utf-8")
+        if path == "/api/models":
+            return 503, json.dumps(
+                {"schema": "scam.models/v1", "models": [],
+                 "error": "models_unavailable"}
+            ).encode("utf-8")
+        if path == "/api/capabilities":
+            return 200, json.dumps(
+                {"schema": "scam.capabilities/v1", "items": [],
+                 "summary": {"available": 0, "requires": 0, "unavailable": 0}}
+            ).encode("utf-8")
+        return 404, b""
+
+    api = ld.DesktopApi(requester=_requester)
+    status, data = api.health()
+    assert status == 200 and isinstance(data, dict) and data["count"] == 1
+    assert seen[-1] == "/api/health"
+    status, data = api.models()
+    assert status == 503
+    assert data["error"] == "models_unavailable"  # 503 原码原样透出，不吞
+    assert seen[-1] == "/api/models"
+    status, data = api.capabilities()
+    assert status == 200 and data["schema"] == "scam.capabilities/v1"
+    assert seen[-1] == "/api/capabilities"
+
+    # 网络异常 → (0, None)，不造数据
+    def _boom(method: str, path: str) -> tuple[int, bytes]:
+        raise OSError("connection refused")
+
+    api2 = ld.DesktopApi(requester=_boom)
+    assert api2.health() == (0, None)
+    assert api2.models() == (0, None)
+    assert api2.capabilities() == (0, None)
+
+    # 坏 JSON → (status, None)
+    def _bad_json(method: str, path: str) -> tuple[int, bytes]:
+        return 200, b"not-json{"
+
+    api3 = ld.DesktopApi(requester=_bad_json)
+    assert api3.health() == (200, None)
+    assert api3.models() == (200, None)
+    assert api3.capabilities() == (200, None)
+
+
+def test_settings_advanced_entry_and_stack_switch(qt_app):
+    """设置页「高级 ›」入口在场；点击切栈 index 6，返回按钮切回 index 5。
+
+    settings 导航保持高亮（子页语义）；导航栏仍 5 项无高级（既有钉值不回归）。
+    """
+    from PySide6.QtWidgets import QPushButton
+
+    copy_dict = ld._load_copy()
+    MainWindow = ld.get_main_window_class()
+    win = MainWindow(auto_refresh=False)
+    try:
+        assert win.content_stack.count() == 7
+        btn = win.settings_page.findChild(QPushButton, "SettingsAdvancedBtn")
+        assert btn is not None
+        assert btn.text() == copy_dict["settings"]["navAdvanced"] + " ›"
+        # 独立 SettingsPage 实例同样在场（objectName 钉值不依赖 MainWindow）
+        SettingsPage = ld.get_settings_page_class()
+        page = SettingsPage(_AdvancedStubApi(), ld.States(copy_dict))
+        try:
+            standalone_btn = page.findChild(QPushButton, "SettingsAdvancedBtn")
+            assert standalone_btn is not None
+            assert standalone_btn.text() == (
+                copy_dict["settings"]["navAdvanced"] + " ›"
+            )
+        finally:
+            page.close()
+
+        win.nav_buttons["settings"].click()
+        assert win.content_stack.currentIndex() == 5
+        win.settings_page.advanced_btn.click()
+        assert win.content_stack.currentIndex() == 6
+        assert win.content_stack.currentWidget() is win.advanced_page
+        # settings 导航保持高亮（子页语义），其余导航不高亮
+        assert win.nav_buttons["settings"].property("active") == "true"
+        for key in ("home", "events", "playback", "devices"):
+            assert win.nav_buttons[key].property("active") == "false"
+        # 高级页左上「‹ 返回设置」→ 切回 index 5
+        back = win.advanced_page.findChild(QPushButton, "AdvancedBackBtn")
+        assert back is not None
+        assert back.text() == "‹ " + copy_dict["desktop"]["advancedBack"]
+        back.click()
+        assert win.content_stack.currentIndex() == 5
+        assert win.content_stack.currentWidget() is win.settings_page
+        # 导航栏仍 5 项、标签不含「高级」（既有钉值不回归）
+        assert len(win.nav_buttons) == 5
+        assert all(
+            copy_dict["settings"]["navAdvanced"] != label
+            for label in (b.text() for b in win.nav_buttons.values())
+        )
+    finally:
+        win.close()
+
+
+def test_advanced_page_sections_normal_render_and_refresh(qt_app):
+    """高级页四节正常态渲染（实测形状注入）+ 刷新按钮重拉四节。"""
+    copy_dict = ld._load_copy()
+    AdvancedPage = ld.get_advanced_page_class()
+    not_measured = copy_dict["common"]["notMeasured"]
+    api = _AdvancedStubApi(
+        health=(
+            200,
+            {
+                "cameras": [{"id": "front", "ratio": 0.9}],
+                "count": 2,
+                "recording": [{"camera": "front", "recording": True}],
+                "runtime": {"understanding": {"queued": 3}},
+            },
+        ),
+        models=(
+            200,
+            {
+                "schema": "scam.models/v1",
+                "root": "models",
+                "models": [
+                    {"name": "rtmdet-n-person", "installed": True},
+                    {"name": "internvl-1b", "installed": False},
+                    {"kind": "vlm"},  # 缺 name/installed：不造名称不造状态
+                ],
+            },
+        ),
+        capabilities=(
+            200,
+            {
+                "schema": "scam.capabilities/v1",
+                "items": [
+                    {"id": "camera", "title": "接入摄像头",
+                     "status": "available", "reason": "已配置 2 路"},
+                    {"id": "search", "title": "按描述检索事件",
+                     "status": "unavailable", "reason": "未接线事件库",
+                     "how": "指定事件库路径"},
+                    {"id": "weird", "status": "odd_state"},  # 未识别状态码直显
+                    {"id": "nost"},  # status 缺失：未测
+                ],
+                "summary": {"available": 1, "requires": 2},  # unavailable 缺失
+            },
+        ),
+    )
+    page = AdvancedPage(api, ld.States(copy_dict))
+    try:
+        page.open_page()
+        # 运行状态：客户端 uptime + health 要点
+        status_text = page._section_bodies["status"].text()
+        assert copy_dict["advanced"]["kpiUptime"] in status_text
+        assert "2 台摄像头" in status_text
+        assert "分析队列 3" in status_text
+        assert "recording: 1" in status_text
+        # 处理流程：四阶段 + 逐项未测（4 项）
+        pipeline_text = page._section_bodies["pipeline"].text()
+        for key in ("stageL1Name", "stageL2Name", "stageL3Name", "stageL4Name"):
+            assert copy_dict["advanced"][key] in pipeline_text
+        assert pipeline_text.count(not_measured) == 4
+        # 模型：逐行名称+状态；缺键行如实占位
+        models_text = page._section_bodies["models"].text()
+        assert "rtmdet-n-person · 可用" in models_text
+        assert "internvl-1b · 不可用" in models_text
+        assert "— · 未测" in models_text
+        # 能力清单：summary 计数（缺失项 dash）+ items 状态映射/原码/缺键
+        caps_text = page._section_bodies["capabilities"].text()
+        assert "可用 1" in caps_text
+        assert "需配置 2" in caps_text
+        assert "不可用 —" in caps_text
+        assert "接入摄像头 · 可用 · 已配置 2 路" in caps_text
+        assert "按描述检索事件 · 不可用 · 未接线事件库 · 指定事件库路径" in caps_text
+        assert "odd_state" in caps_text
+        assert "— · 未测" in caps_text
+        # 刷新按钮重拉七节（二刀+三节）：health 被 运行状态+任务记录 各拉
+        # 一次（节间独立容错设计），models/capabilities 各一次
+        before = dict(api.calls)
+        page.refresh_btn.click()
+        assert api.calls["health"] == before["health"] + 2
+        assert api.calls["models"] == before["models"] + 1
+        assert api.calls["capabilities"] == before["capabilities"] + 1
+        assert copy_dict["common"]["refresh"] == "刷新"
+    finally:
+        page.close()
+
+
+def test_advanced_page_sections_failure_states(qt_app):
+    """失败态：health 503 状态码、models 503 原码、capabilities 断网 (0, None)。
+
+    各节独立显示，一节失败不影响其余节（处理流程无端点，恒可渲染）。
+    """
+    copy_dict = ld._load_copy()
+    AdvancedPage = ld.get_advanced_page_class()
+    not_measured = copy_dict["common"]["notMeasured"]
+    api = _AdvancedStubApi(
+        health=(503, None),
+        models=(
+            503,
+            {
+                "schema": "scam.models/v1",
+                "models": [],
+                "error": "models_unavailable",
+            },
+        ),
+        capabilities=(0, None),
+    )
+    page = AdvancedPage(api, ld.States(copy_dict))
+    try:
+        page.open_page()
+        status_text = page._section_bodies["status"].text()
+        assert "HTTP 503" in status_text
+        assert not_measured in status_text  # health 值位缺数据如实未测
+        assert page._section_bodies["models"].text() == "models_unavailable"
+        assert page._section_bodies["capabilities"].text() == "HTTP 0"
+        # 处理流程不受其它节失败影响
+        assert copy_dict["advanced"]["stageL1Name"] in (
+            page._section_bodies["pipeline"].text()
+        )
+        # 刷新后失败态依旧如实（不缓存旧成功数据）
+        page.refresh_btn.click()
+        assert "HTTP 503" in page._section_bodies["status"].text()
+        assert page._section_bodies["models"].text() == "models_unavailable"
+    finally:
+        page.close()
+
+
+def test_advanced_page_sections_missing_keys_honest(qt_app):
+    """缺键态：health 缺 count/queued/recording、models 缺 models、caps 缺两块。"""
+    copy_dict = ld._load_copy()
+    AdvancedPage = ld.get_advanced_page_class()
+    not_measured = copy_dict["common"]["notMeasured"]
+    api = _AdvancedStubApi(
+        health=(200, {"cameras": []}),  # count/queued/recording 全缺
+        models=(200, {"schema": "scam.models/v1"}),  # models 键缺失
+        capabilities=(200, {"schema": "scam.capabilities/v1"}),  # 双块缺失
+    )
+    page = AdvancedPage(api, ld.States(copy_dict))
+    try:
+        page.open_page()
+        status_text = page._section_bodies["status"].text()
+        # uptime 行之外，三个 health 要点全部如实未测
+        assert status_text.count(not_measured) == 3
+        assert copy_dict["advanced"]["kpiQueue"] in status_text
+        # models 键缺失 → 如实空态，不造行
+        assert page._section_bodies["models"].text() == (
+            copy_dict["advanced"]["modelsEmpty"]
+        )
+        # summary/items 双缺 → 如实空态
+        assert page._section_bodies["capabilities"].text() == (
+            copy_dict["common"]["noData"]
+        )
+    finally:
+        page.close()
+
+
+def test_advanced_page_section_failure_isolation(qt_app):
+    """节间隔离：models 端点异常（0, None）时其余三节照常渲染。"""
+    copy_dict = ld._load_copy()
+    AdvancedPage = ld.get_advanced_page_class()
+    api = _AdvancedStubApi(
+        models=(0, None),
+        capabilities=(
+            200,
+            {
+                "schema": "scam.capabilities/v1",
+                "items": [
+                    {"id": "camera", "title": "接入摄像头",
+                     "status": "available"}
+                ],
+                "summary": {"available": 1, "requires": 0, "unavailable": 0},
+            },
+        ),
+    )
+    page = AdvancedPage(api, ld.States(copy_dict))
+    try:
+        page.open_page()
+        assert page._section_bodies["models"].text() == "HTTP 0"
+        assert "接入摄像头 · 可用" in page._section_bodies["capabilities"].text()
+        assert copy_dict["advanced"]["kpiUptime"] in (
+            page._section_bodies["status"].text()
+        )
+        assert copy_dict["advanced"]["stageL2Name"] in (
+            page._section_bodies["pipeline"].text()
+        )
+    finally:
+        page.close()
+
+
+def test_rename_save_posts_display_name_and_refreshes(qt_app):
+    """改名行：真实点击保存 → POST body 钉值 → 成功后详情重拉显示新名称。"""
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import (
+        QApplication,
+        QLabel,
+        QLineEdit,
+        QPushButton,
+    )
+
+    posts: list[dict] = []
+    state = {"display_name": None}
+
+    def _requester(method: str, path: str) -> tuple[int, bytes]:
+        if path == "/api/ui/cameras":
+            return 200, json.dumps([]).encode("utf-8")
+        if path == "/api/ui/events" or path.startswith("/api/ui/events?"):
+            return 200, json.dumps({"items": [
+                {"event_id": "ev-9", "t_start": "2026-12-12T01:00:00",
+                 "camera_name": "门口", "text": "t"}], "next_cursor": None,
+            }).encode("utf-8")
+        if path.startswith("/api/ui/events/ev-9"):
+            return 200, json.dumps({
+                "event_id": "ev-9",
+                "learning": {"display_name": state["display_name"]},
+            }).encode("utf-8")
+        return 404, b""
+
+    class _CaptureApi(ld.DesktopApi):
+        def _post_json(self, path, body):
+            posts.append({"path": path, **body})
+            state["display_name"] = "门口误报一"
+            return 200, {"ok": True, "status": "recorded"}
+
+    copy_dict = ld._load_copy()
+    EventsPage = ld.get_events_page_class()
+    page = EventsPage(api=_CaptureApi(requester=_requester), copy=copy_dict)
+    try:
+        page.show()
+        page.populate_cameras()
+        page.load_events()
+        page.event_list.setCurrentRow(0)
+        box = page.findChild(QLineEdit, "RenameInput")
+        btn = page.findChild(QPushButton, "RenameSaveBtn")
+        assert box is not None and btn is not None
+        assert box.text() == ""
+        # CJK 文本用 setText 注入（QTest.keyClicks 非ASCII键在 offscreen
+        # 触发堆损坏 Abort；键盘文本输入本属合成输入限制族，点击仍走真实路径）
+        box.setText("门口误报一")
+        QApplication.processEvents()
+        QTest.mouseClick(btn, Qt.MouseButton.LeftButton)
+        QApplication.processEvents()
+        deadline = time.time() + 5
+        while time.time() < deadline:
+            QApplication.processEvents()
+            box = page.findChild(QLineEdit, "RenameInput")
+            if box is not None and box.text() == "门口误报一":
+                fields = page.findChild(QLabel, "DetailBlock_learning_fields")
+                if fields is not None and "门口误报一" in fields.text():
+                    break
+            time.sleep(0.02)
+        assert len(posts) == 1
+        assert posts[0]["path"] == "/api/v2/events/feedback"
+        assert posts[0]["event_id"] == "ev-9"
+        assert posts[0]["display_name"] == "门口误报一"
+        assert str(posts[0]["request_id"]).startswith("desktop-rename-ev-9-")
+        fields = page.findChild(QLabel, "DetailBlock_learning_fields")
+        assert fields is not None and "门口误报一" in fields.text()
+
+        # 空文本保存不动作（web 同语义）
+        box = page.findChild(QLineEdit, "RenameInput")
+        box.clear()
+        QTest.mouseClick(page.findChild(QPushButton, "RenameSaveBtn"),
+                         Qt.MouseButton.LeftButton)
+        QApplication.processEvents()
+        assert len(posts) == 1
+    finally:
+        page.close()
+
+
+def test_rename_failure_shows_raw_code(qt_app):
+    """改名失败：状态行「改名失败：<原码>」、保存按钮恢复。"""
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QApplication, QLabel, QLineEdit, QPushButton
+
+    copy_dict = ld._load_copy()
+    EventsPage = ld.get_events_page_class()
+
+    def _poster(path, body, payload):
+        assert payload["display_name"] == "新名称"
+        return 503, json.dumps({"error": "feedback_unavailable"}).encode(
+            "utf-8"
+        )
+
+    page = EventsPage(
+        api=ld.DesktopApi(requester=_learning_requester()[0], poster=_poster),
+        copy=copy_dict,
+    )
+    try:
+        page.show()
+        page._render_detail(
+            {"event_id": "ev-9", "learning": {}}, event_id="ev-9"
+        )
+        box = page.findChild(QLineEdit, "RenameInput")
+        box.setText("新名称")
+        QApplication.processEvents()
+        QTest.mouseClick(page.findChild(QPushButton, "RenameSaveBtn"),
+                         Qt.MouseButton.LeftButton)
+        deadline = time.time() + 5
+        status_label = None
+        while time.time() < deadline:
+            QApplication.processEvents()
+            status_label = page.findChild(QLabel, "MisreportStatus")
+            if status_label is not None and status_label.isVisible():
+                break
+            time.sleep(0.02)
+        assert status_label is not None and status_label.isVisible()
+        assert status_label.text() == (
+            copy_dict["desktop"]["renameFail"] + "feedback_unavailable"
+        )
+        assert page.findChild(QPushButton, "RenameSaveBtn").isEnabled()
+    finally:
+        page.close()
+
+
+def test_desktop_rename_fail_copy_pinned():
+    """desktop.renameFail 钉值（纯新增一键）。"""
+    assert ld._load_copy()["desktop"]["renameFail"] == "改名失败："
+
+
+# ===== 高级页二刀：任务记录/操作记录/旧版数据 =====
+
+
+def test_desktop_api_audit_and_legacy_paths():
+    """audit limit 夹取与路径钉值；三 legacy GET 路径钉值。"""
+    seen: list[str] = []
+
+    def _requester(method: str, path: str) -> tuple[int, bytes]:
+        seen.append(path)
+        if path.startswith("/api/audit"):
+            return 200, json.dumps({"entries": []}).encode("utf-8")
+        if path == "/api/review":
+            return 200, json.dumps({"segments": []}).encode("utf-8")
+        if path == "/api/patterns":
+            return 200, json.dumps({"patterns": [{"a": 1}, {"b": 2}]}).encode(
+                "utf-8"
+            )
+        if path == "/api/events":
+            return 200, json.dumps({"events": [{"x": 1}]}).encode("utf-8")
+        return 404, b""
+
+    api = ld.DesktopApi(requester=_requester)
+    api.audit(limit=50)
+    assert seen[-1] == "/api/audit?limit=50"
+    api.audit(limit=999)
+    assert seen[-1] == "/api/audit?limit=500"
+    assert api.legacy_review()[0] == 200
+    assert seen[-1] == "/api/review"
+    assert api.legacy_patterns()[0] == 200
+    assert seen[-1] == "/api/patterns"
+    assert api.legacy_events()[0] == 200
+    assert seen[-1] == "/api/events"
+
+
+def _make_advanced_page(qt_app, routes):
+    """高级页测试共用构造（注入路由 + offscreen show）。"""
+    from PySide6.QtWidgets import QLabel
+
+    def _requester(method: str, path: str) -> tuple[int, bytes]:
+        assert method == "GET"
+        payload = routes.get(path)
+        if payload is None:
+            return 404, b""
+        if isinstance(payload, bytes):
+            return 200, payload
+        return 200, json.dumps(payload).encode("utf-8")
+
+    copy_dict = ld._load_copy()
+    AdvancedPage = ld.get_advanced_page_class()
+    page = AdvancedPage(api=ld.DesktopApi(requester=_requester),
+                        states=ld.States(copy_dict))
+    page.show()
+    return page, QLabel
+
+
+def test_advanced_tasks_audit_legacy_render(qt_app):
+    """三节渲染：任务行键在才有/audit 行与空态/legacy 计数与失败原码。"""
+    page, QLabel = _make_advanced_page(
+        qt_app,
+        {
+            "/api/health": {
+                "cameras": [], "count": 1,
+                "runtime": {
+                    "understanding": {"queued": 2, "running": True,
+                                      "failed": 1},
+                    "maintenance": {"runs": 3, "segments_removed": 4,
+                                    "events_removed": 5},
+                },
+            },
+            "/api/audit?limit=50": {"entries": [
+                {"result": "ok", "action": "login", "t_audit": 1797000000},
+                {"result": "denied", "action": "read_models",
+                 "t_audit": 1797000100},
+            ]},
+            "/api/review": {"segments": []},
+            "/api/patterns": {"patterns": [{"a": 1}, {"b": 2}]},
+            "/api/events": {"events": [{"x": 1}]},
+        },
+    )
+    try:
+        page.refresh_all()
+        page._render_tasks()
+        page._render_audit()
+        page._render_legacy()
+        tasks = page._section_bodies["tasks"].text()
+        assert "2 等待" in tasks and "3 次" in tasks
+        audit = page._section_bodies["audit"].text()
+        assert "ok · login" in audit and "denied · read_models" in audit
+        legacy = page._section_bodies["legacy"].text()
+        assert "旧版模式库 · 2" in legacy
+        assert "旧版规则告警 · 1" in legacy
+    finally:
+        page.close()
+
+
+def test_advanced_tasks_audit_legacy_empty_and_failure(qt_app):
+    """空态与失败态：键全缺→tasksEmpty；audit 空→auditEmpty；legacy 失败→原码。"""
+    page, QLabel = _make_advanced_page(
+        qt_app,
+        {
+            "/api/health": {"cameras": [], "count": 0},
+            "/api/audit?limit=50": {"entries": []},
+            "/api/review": {"error": "legacy_unavailable"},
+            "/api/patterns": {"patterns": []},
+            "/api/events": {"events": []},
+        },
+    )
+    try:
+        page.refresh_all()
+        page._render_tasks()
+        page._render_audit()
+        page._render_legacy()
+        copy_dict = ld._load_copy()
+        assert page._section_bodies["tasks"].text() == (
+            copy_dict["advanced"]["tasksEmpty"]
+        )
+        assert page._section_bodies["audit"].text() == (
+            copy_dict["advanced"]["auditEmpty"]
+        )
+        legacy = page._section_bodies["legacy"].text()
+        assert "legacy_unavailable" in legacy
+        assert "旧版模式库 · 0" in legacy
+        assert "旧版规则告警 · 0" in legacy
+    finally:
+        page.close()
+
+
+# ===== 高级页调试信息节（跨页事件上下文）=====
+
+
+def test_advanced_debug_section_states(qt_app):
+    """调试节：无事件 debugEmpty；有事件原始载荷 JSON 展开（不筛减）。"""
+    routes = {
+        "/api/health": {"cameras": [], "count": 0},
+        "/api/ui/cameras": [],
+        "/api/ui/events/ev-9": {
+            "event_id": "ev-9",
+            "analysis": {"text": "门口有人"},
+            "learning": {"misreport": True},
+            "segment_questions": [{"segment_index": 0}],
+        },
+    }
+
+    def _requester(method: str, path: str) -> tuple[int, bytes]:
+        payload = routes.get(path)
+        if payload is None:
+            return 404, b""
+        return 200, json.dumps(payload).encode("utf-8")
+
+    copy_dict = ld._load_copy()
+    AdvancedPage = ld.get_advanced_page_class()
+    page = AdvancedPage(api=ld.DesktopApi(requester=_requester),
+                        states=ld.States(copy_dict))
+    try:
+        page.show()
+        page.refresh_all()
+        assert page._section_bodies["debug"].text() == (
+            copy_dict["advanced"]["debugEmpty"]
+        )
+        page.open_page_for_debug("ev-9")
+        text = page._section_bodies["debug"].text()
+        assert copy_dict["advanced"]["debugEventLabel"] in text
+        assert "ev-9" in text  # 事件编号行
+        assert '"analysis"' in text
+        assert "门口有人" in text
+        assert '"misreport": true' in text
+        assert '"segment_index": 0' in text
+    finally:
+        page.close()
+
+
+def test_debug_in_advanced_button_switches_stack_and_focuses(qt_app):
+    """事件详情「› 调试信息」点击 → 切高级子页 + 调试节定位该事件。"""
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QPushButton
+
+    routes = {
+        "/api/ui/cameras": [],
+        "/api/ui/events": {"items": [
+            {"event_id": "ev-9", "t_start": "2026-12-12T01:00:00",
+             "camera_name": "门口", "text": "t"}], "next_cursor": None},
+        "/api/ui/events/ev-9": {"event_id": "ev-9",
+                                "analysis": {"text": "x"}},
+        "/api/health": {"cameras": [], "count": 0},
+    }
+
+    def _requester(method: str, path: str) -> tuple[int, bytes]:
+        payload = routes.get(path)
+        if payload is None:
+            if path.startswith("/api/ui/events/"):
+                return 404, b""
+            return 404, b""
+        return 200, json.dumps(payload).encode("utf-8")
+
+    MainWindow = ld.get_main_window_class()
+    win = MainWindow(api=ld.DesktopApi(requester=_requester),
+                     copy_dict=ld._load_copy(), auto_refresh=False)
+    try:
+        win.show()
+        win._switch_nav("events")
+        # auto_refresh=False 不触发 _switch_nav 首载分支，显式首载
+        win.events_page.populate_cameras()
+        win.events_page.load_events()
+        win.events_page.event_list.setCurrentRow(0)
+        btn = win.events_page.findChild(QPushButton, "DebugInAdvancedBtn")
+        assert btn is not None and btn.isVisible()
+        QTest.mouseClick(btn, Qt.MouseButton.LeftButton)
+        assert win.content_stack.currentIndex() == 6
+        assert win._active_nav == "settings"
+        debug_text = win.advanced_page._section_bodies["debug"].text()
+        assert "ev-9" in debug_text
+        # settings 导航保持高亮（子页语义）
+        assert (win.nav_buttons["settings"].property("active") == "true")
+        # 返回设置
+        win.advanced_page._go_back()
+        assert win.content_stack.currentIndex() == 5
+    finally:
+        win.close()
+
+
+# ---- 相机热加载第二片：设备页五行状态呈现 + 向导完成步择词 --------------
+
+def _device_card_label_texts(page):
+    """每张设备卡的 QLabel 文本列表（按网格顺序），供状态行钉值断言。"""
+    from PySide6.QtWidgets import QLabel
+    out = []
+    for i in range(page.grid.count()):
+        card = page.grid.itemAt(i).widget()
+        out.append([lbl.text() for lbl in card.findChildren(QLabel)])
+    return out
+
+
+def test_devices_page_runtime_status_five_lines(qt_app):
+    """热加载第二片：卡片状态行按 runtime_status 五态呈现（钉值）——
+    queued 热加载中… / applying 正在接入… / active 已接入 /
+    failed 接入失败：<原码> / restart_required 复用 settings.restartRequired。
+    runtime_status 缺席的行保持既有 metaText 文案零改动。"""
+    copy_dict = ld._load_copy()
+    DevicesPage = ld.get_devices_page_class()
+    restart_word = copy_dict["settings"]["restartRequired"]
+    rows = [
+        {"id": "cam-q", "name": "排队机", "named": True, "state": "offline",
+         "online": False, "runtime_status": "queued"},
+        {"id": "cam-a", "name": "接入机", "named": True, "state": "offline",
+         "online": False, "runtime_status": "applying"},
+        {"id": "cam-d", "name": "已装", "named": True, "state": "offline",
+         "online": False, "runtime_status": "active"},
+        {"id": "cam-f", "name": "坏源", "named": True, "state": "offline",
+         "online": False, "runtime_status": "failed",
+         "runtime_error": "adapter_failed"},
+        {"id": "cam-r", "name": "旧机", "named": True, "state": "offline",
+         "online": False, "runtime_status": "restart_required"},
+        # 缺席 runtime_status：既有 metaText（offline 卡片文案）零改动
+        {"id": "cam-x", "name": "老行", "named": True, "state": "offline",
+         "online": False},
+    ]
+    page = DevicesPage(_DevicesStubApi(rows), ld.States(copy_dict))
+    try:
+        page.reload_rows()
+        assert page.grid.count() == 6
+        cards = _device_card_label_texts(page)
+        assert copy_dict["desktop"]["cameraHotQueued"] in cards[0]
+        assert copy_dict["desktop"]["cameraHotApplying"] in cards[1]
+        assert copy_dict["desktop"]["cameraHotActive"] in cards[2]
+        assert (copy_dict["desktop"]["cameraHotFailed"] + "：adapter_failed") \
+            in cards[3]
+        assert restart_word in cards[4]
+        # 缺席行：不走热加载词，也不误用其它行文案
+        assert copy_dict["desktop"]["cameraHotActive"] not in cards[5]
+        assert restart_word not in cards[5]
+        assert copy_dict["devices"]["cardMetaOffline"] in cards[5]
+
+        # failed 无原码：只显示「接入失败」，不造码
+        page.rows = [dict(rows[3], runtime_error=None)]
+        page.repaint_cards()
+        assert copy_dict["desktop"]["cameraHotFailed"] in \
+            _device_card_label_texts(page)[0]
+    finally:
+        page.close()
+
+
+def test_devices_add_wizard_done_wording_by_hot_reload(qt_app):
+    """热加载第二片：向导完成步提示按 create 响应 hot_reload 择词——
+    queued → 热加载中提示；restart_required / 缺席 → 既有重启生效词条。"""
+    copy_dict = ld._load_copy()
+    DevicesPage = ld.get_devices_page_class()
+    restart_word = copy_dict["settings"]["restartRequired"]
+
+    class _RespApi(_DevicesStubApi):
+        def __init__(self, resp):
+            super().__init__([])
+            self.resp = resp
+
+        def create_camera(self, payload):
+            self.posts.append(("create", payload))
+            return self.resp
+
+    scenarios = [
+        ((200, {"ok": True, "camera": {"id": "门口"},
+                "hot_reload": "queued"}), copy_dict["desktop"]["cameraHotQueued"]),
+        ((200, {"ok": True, "camera": {"id": "门口"},
+                "hot_reload": "restart_required"}), restart_word),
+        ((200, {"ok": True, "camera": {"id": "门口"}}), restart_word),
+    ]
+    for resp, expected in scenarios:
+        page = DevicesPage(_RespApi(resp), ld.States(copy_dict))
+        try:
+            wizard = page._build_add_wizard()
+            refs = wizard._wizard_refs
+            assert refs["done_label"].text() == restart_word  # 初值既有词条
+            refs["address_input"].setText("rtsp://example/stream")
+            refs["advance"]()  # 步 1→2（连接测试成功）
+            refs["advance"]()  # 步 2→3
+            refs["name_input"].setText("门口")
+            refs["advance"]()  # 步 3→4：create + 完成步择词
+            assert refs["done_label"].text() == expected
+        finally:
+            page.close()

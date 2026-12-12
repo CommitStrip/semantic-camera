@@ -630,7 +630,21 @@ class ConvergenceRuntime:
                  event_materials=_EVENT_MATERIALS_DEFAULT):
         if not cameras:
             raise ConvergenceStartupError("没有可启动的相机")
-        self.cameras = list(cameras)
+        # 相机热加载第一片：相机集合改为锁保护列表。对外仍经 self.cameras
+        # 属性只读暴露（返回副本，迭代/len 合同不变）；增删只发生在
+        # add_camera/remove_camera，且整段操作由 _hotreload_lock 串行，
+        # 与读方（snapshot/status/属性副本）之间用 _cameras_lock 互斥。
+        self._cameras_lock = threading.Lock()
+        self._cameras_list = list(cameras)
+        # 相机热加载操作串行锁：add/remove 全程持锁，同 id 并发操作不可能
+        # 交错（join/装配等慢段也在锁内——管理面操作，不与采集热路径争锁）。
+        self._hotreload_lock = threading.RLock()
+        # per-camera 取消标志（相机热移除用）：remove_camera 在
+        # _cameras_lock内置位；_run_camera 与 _detection_worker 主循环读它。
+        # 共享 stop_event 语义不动——全局停机行为零变化。
+        self._camera_cancelled = {}
+        # start() 已把构造期相机装配完毕；add_camera 只允许在运行态调用。
+        self._started = False
         # Linux NVR 默认链接线（生产装配传入）：采集侧把真实帧
         # 事实喂给 Linux 看门狗。缺省 None＝合成/测试路径不喂看门狗；
         # 看门狗故障绝不能变成主链故障域，喂帧一律吞异常。
@@ -932,6 +946,23 @@ class ConvergenceRuntime:
             self.notifier = ConvergenceNotifier(
                 self.store.path, notify_cfg, stop_event=self.stop_event)
 
+    @property
+    def cameras(self):
+        """已装配相机配置的只读快照（列表副本；相机热加载第一片）。
+
+        相机集合可被 add_camera/remove_camera 在运行中增删，读方一律拿
+        副本：迭代与 len 合同不变，调用方改动不会影响运行时内部状态。
+
+        读侧为何无锁：本集合**只在 _cameras_lock 内整体替换**（add 与
+        remove 都重建新列表再赋值，绝不在原列表上就地增删），属性读是
+        单次原子属性访问——拿到的旧表或新表都是一致快照，不需要锁。
+        这同时保证采集线程热路径（_tick_if_due 每次到点经
+        _live_camera_ids 读这里）不被 add/remove 的慢段（线程 join 等）
+        卡住：读线程只等锁的替代品是根本没有锁。写侧串行仍由
+        _cameras_lock 保证（见 add_camera/remove_camera）。
+        """
+        return list(self._cameras_list)
+
     def _recoverable_cameras(self, own_cameras):
         busy = {row[0] for row in self.store.conn.execute(
             "SELECT DISTINCT camera_id FROM runs WHERE state='running'"
@@ -1012,29 +1043,311 @@ class ConvergenceRuntime:
             thread.start()
             self._threads.append(thread)
         for camera, adapter in adapters:
-            detection = (self._detection_factory(camera)
-                         if self._detection_factory is not None else None)
-            self._camera_detects[camera["id"]] = (
+            # 逐相机装配段已抽成 _assemble_camera：start() 与 add_camera
+            # 共用同一段代码（行为与原内联段一致，零变化）。
+            self._assemble_camera(camera, adapter)
+        self._started = True
+        return self
+
+    def _assemble_camera(self, camera, adapter):
+        """逐相机装配段：检测装配 → 登记 → 采集线程启动 → 看门狗 started。
+
+        start()（构造期相机）与 add_camera()（热加载相机）共用。adapter
+        已由调用方构造；本段失败时由调用方负责回滚。返回该相机的
+        detection（可为 None）。
+
+        加锁说明：登记与线程表改动整体在 _cameras_lock 内——热加载相机
+        与读方（cameras 属性副本 / snapshot / status）互斥，同 id 不会
+        双装（同 id 串行由 add/remove 的 _hotreload_lock 保证）。锁内
+        thread.start() 与原实现相同是先启动后 append 进 _threads，停机
+        join 集合语义零变化。
+        """
+        detection = (self._detection_factory(camera)
+                     if self._detection_factory is not None else None)
+        camera_id = camera["id"]
+        with self._cameras_lock:
+            self._camera_detects[camera_id] = (
                 detection is not None
                 and getattr(detection, "detector", None) is not None)
             # 第 47 轮：把装配结果记进逐相机状态，snapshot() 会输出给
             # 工作台。单相机失败只影响它自己，其他相机照常。
             plan = getattr(detection, "detector_plan", None)
             if plan is not None:
-                self._detector_states[camera["id"]] = plan.as_dict()
+                self._detector_states[camera_id] = plan.as_dict()
             elif detection is None or getattr(detection, "detector",
                                                None) is None:
-                self._detector_states[camera["id"]] = {
+                self._detector_states[camera_id] = {
                     "ok": False, "capability": "monitor_only",
                     "issue": None, "detail": "未启用检测器"}
             thread = threading.Thread(
                 target=self._run_camera, args=(camera, adapter, detection),
-                name="convergence-%s" % (camera["id"],), daemon=True)
+                name="convergence-%s" % (camera_id,), daemon=True)
             thread.start()
             self._threads.append(thread)
+        if self._health_registry is not None:
+            self._health_feed(camera_id, "started")
+        return detection
+
+    # ---- 相机热加载第一片：add_camera / remove_camera -----------------------
+
+    def add_camera(self, camera):
+        """运行中增量装配单相机（不重启进程）。返回合同如下，失败如实报
+        原码、绝不杀运行时、不留半装配残留（登记/线程/看门狗逐项回滚）：
+
+          {"ok": True, "camera_id": id, "detection_ready": bool}
+          {"ok": False, "error": ...}：
+            invalid_camera   配置缺 id
+            runtime_stopped  运行时未启动或已停止
+            camera_exists    id 已装配
+            adapter_failed   adapter 构造/源打开失败（detail=异常类名）
+            assemble_failed  装配段失败（已回滚，detail=异常类名）
+
+        热加相机的看门狗语义与构造期相机一致：HealthRegistry 动态注册后
+        照常喂 started/frame/stopped，stall 阈值同构造参数。
+        """
+        if not isinstance(camera, dict) or not camera.get("id"):
+            return {"ok": False, "error": "invalid_camera"}
+        camera_id = camera["id"]
+        with self._hotreload_lock:
+            if self._closed or not self._started or self.stop_event.is_set():
+                return {"ok": False, "error": "runtime_stopped"}
+            if any(c.get("id") == camera_id for c in self._cameras_list):
+                return {"ok": False, "error": "camera_exists"}
+            try:
+                adapter = self._adapter_factory(camera)
+            except Exception as exc:  # noqa: BLE001
+                with self._lock:
+                    self._errors.append({"camera": camera_id,
+                                         "stage": "add_camera",
+                                         "error": type(exc).__name__})
+                return {"ok": False, "error": "adapter_failed",
+                        "detail": type(exc).__name__}
+            # 看门狗先注册再装配：_assemble_camera 里会喂 "started"。
+            # 注册失败吞异常——看门狗不是采集主链的故障域（与 _health_feed
+            # 同一原则），不影响装配本身。
+            registered = False
             if self._health_registry is not None:
-                self._health_feed(camera["id"], "started")
-        return self
+                try:
+                    self._health_registry.register_camera(camera_id)
+                    registered = True
+                except Exception:  # noqa: BLE001
+                    pass
+            # 热加相机同样吃到 periodic_observe_s 配置（与构造期相机一致）。
+            try:
+                _v = float(camera.get("periodic_observe_s") or 0)
+            except (TypeError, ValueError):
+                _v = 0.0
+            if _v > 0:
+                with self._cameras_lock:
+                    self._periodic_observe_s[camera_id] = _v
+            try:
+                detection = self._assemble_camera(camera, adapter)
+            except Exception as exc:  # noqa: BLE001
+                self._rollback_assembly(camera_id, adapter)
+                with self._lock:
+                    self._errors.append({"camera": camera_id,
+                                         "stage": "add_camera",
+                                         "error": type(exc).__name__})
+                return {"ok": False, "error": "assemble_failed",
+                        "detail": type(exc).__name__}
+            with self._cameras_lock:
+                # 整体替换而非 append：读侧属性无锁拷贝，替换是原子快照
+                # 切换（见 cameras 属性 docstring）。
+                self._cameras_list = self._cameras_list + [camera]
+            return {"ok": True, "camera_id": camera_id,
+                    "detection_ready": bool(detection is not None
+                                            and getattr(detection,
+                                                        "detector", None)
+                                            is not None)}
+
+    def _rollback_assembly(self, camera_id, adapter):
+        """add_camera 装配失败的回滚：摘除全部装配痕迹，不留半装配残留。
+
+        线程已启动时置取消标志并有界等待退出（不硬杀）；等待超时则标志
+        留存——线程退出后无任何登记指向它，不构成泄漏。
+        """
+        with self._cameras_lock:
+            self._periodic_observe_s.pop(camera_id, None)
+            self._camera_detects.pop(camera_id, None)
+            self._detector_states.pop(camera_id, None)
+            self._camera_cancelled.pop(camera_id, None)
+            self._detection_queues.pop(camera_id, None)
+            self._detection_drops.pop(camera_id, None)
+            self._gated_skips.pop(camera_id, None)
+            self._last_detect_at.pop(camera_id, None)
+            thread = None
+            for candidate in list(self._threads):
+                if candidate.name == "convergence-%s" % (camera_id,):
+                    self._threads.remove(candidate)
+                    thread = candidate
+        if thread is not None:
+            # 取消标志在 _run_camera 主循环逐帧检查；置位后在锁外有界等待。
+            with self._cameras_lock:
+                self._camera_cancelled[camera_id] = True
+            thread.join(timeout=2.0)
+        close = getattr(adapter, "close", None)
+        if callable(close):
+            try:
+                close()
+            except Exception:  # noqa: BLE001
+                pass
+        if self._health_registry is not None:
+            try:
+                self._health_registry.unregister_camera(camera_id)
+            except Exception:  # noqa: BLE001
+                pass
+
+    def remove_camera(self, camera_id):
+        """运行中移除单相机：置取消标志 → 等线程退出 → 排空检测 → 单相机
+        停录像 → 子集闭合该相机开放事件 → 摘登记。只动该相机；共享
+        stop_event 不动（全局 stop 行为零变化）；事件边界语义不变——闭合
+        走既有 reason（见方法内注释），绝不发明新事件语义。
+
+        返回合同（失败如实报原码，不硬杀）：
+          {"ok": True, "camera_id": id}
+          {"ok": True, ..., "detection_drain_timed_out": True}
+              —— 检测队列有界排空超时：事件按已落库观察收尾，未完成的
+                 检测如实记入 _errors（不重开、不补拍、不谎报排空）。
+          {"ok": False, "error": ...}：
+            runtime_stopped            运行时未启动或已停止
+            camera_not_found           id 不存在
+            camera_thread_join_timeout 相机线程有界等待超时（不硬杀；登记
+                                       保留，线程实际退出后可重调完成收尾）
+        """
+        with self._hotreload_lock:
+            if self._closed or not self._started:
+                return {"ok": False, "error": "runtime_stopped"}
+            with self._cameras_lock:
+                camera = next((c for c in self._cameras_list
+                               if c.get("id") == camera_id), None)
+            if camera is None:
+                return {"ok": False, "error": "camera_not_found"}
+            # 1) 置 per-camera 取消标志（_cameras_lock 内写；主循环读侧
+            #    无锁——dict.get 原子，只有 True/缺失两种取值，最坏多跑
+            #    一帧后退出）。加锁注释：与 add/remove、登记读写互斥。
+            with self._cameras_lock:
+                self._camera_cancelled[camera_id] = True
+            # 2) 等相机线程退出（有界；超时如实返回，不硬杀、不摘登记——
+            #    相机此时仍是运行时事实上的成员，谎报成功才是造假）。
+            thread = None
+            for candidate in list(self._threads):
+                if candidate.name == "convergence-%s" % (camera_id,):
+                    thread = candidate
+                    break
+            if thread is not None:
+                thread.join(timeout=5.0)
+                if thread.is_alive():
+                    return {"ok": False,
+                            "error": "camera_thread_join_timeout"}
+                # 线程已退出：从 join 集摘除（线程表少一）。锁与装配段
+                # 同一把 _cameras_lock，读写互斥。
+                with self._cameras_lock:
+                    self._threads.remove(thread)
+            # 3) 排空该相机已投递的检测（有界等待；超时如实记账，事件按
+            #    已落库观察收尾，不重开、不补拍）。
+            if not self._drain_detection(camera_id, timeout_s=5.0):
+                with self._lock:
+                    self._errors.append({
+                        "camera": camera_id,
+                        "stage": "remove-camera-drain",
+                        "error": "unfinished-detections-at-remove"})
+                result = {"ok": True, "camera_id": camera_id,
+                          "detection_drain_timed_out": True}
+            else:
+                result = {"ok": True, "camera_id": camera_id}
+            # 4) 检测工作者随取消标志退出（queue.get 0.5s 粒度），有界等待。
+            #    超时不硬杀，如实记账（该 worker 不再持有任何登记，全局
+            #    stop 的检测线程 join 集已不含它——此刻起如实如此）。
+            worker = None
+            with self._cameras_lock:
+                state = self._detection_queues.get(camera_id)
+                if state is not None:
+                    worker = state.get("worker")
+            if worker is not None:
+                worker.join(timeout=2.0)
+                if worker.is_alive():
+                    with self._lock:
+                        self._errors.append({
+                            "camera": camera_id,
+                            "stage": "remove-camera-worker",
+                            "error": "detection-worker-join-timeout"})
+            # 5) 单相机录像停用（摘除登记必须在 _project_lock 内：维护
+            #    线程迭代 self.recorders 持同一把锁，防止并发改表）。
+            self._disable_camera_recording(camera_id)
+            # 6) 子集闭合该相机的开放事件，只闭合该相机、不动别的相机。
+            #    reason 用既有词 "shutdown"：END_REASONS 白名单与 events
+            #    表 CHECK 约束都不含 camera_offline 等移除语义新词（发明
+            #    新事件语义是红线），projector.shutdown 本就只接受既有
+            #    正常原因；camera_ids=[camera_id] 已把范围钉死在本相机。
+            with self._project_lock:
+                decisions = self.projector.shutdown(
+                    camera_ids=[camera_id]) or ()
+            # 闭合后补投结束理解：与 stop() 的停机闭合同构（camera_id 从
+            # 事件行取，不猜）；失败只记账，不影响移除本身。
+            for decision in decisions:
+                if getattr(decision, "action", None) != "closed":
+                    continue
+                try:
+                    event = self.store.get_event(decision.event_id)
+                    if event is None:
+                        continue
+                    self._submit_understanding_on_close(
+                        event["camera_id"], decision.event_id, time.time())
+                except Exception as exc:  # noqa: BLE001
+                    with self._lock:
+                        self._errors.append({"camera": camera_id,
+                                             "stage": "remove-close-submit",
+                                             "error": type(exc).__name__})
+            # 7) 摘登记（相机集合与逐相机键）。已闭合事件的库内历史不动，
+            #    帧环/峰值等内存缓存也不动——它们是证据档案，不是登记。
+            with self._cameras_lock:
+                self._cameras_list = [c for c in self._cameras_list
+                                      if c.get("id") != camera_id]
+                self._camera_detects.pop(camera_id, None)
+                self._detector_states.pop(camera_id, None)
+                self._detection_queues.pop(camera_id, None)
+                self._detection_drops.pop(camera_id, None)
+                self._gated_skips.pop(camera_id, None)
+                self._last_detect_at.pop(camera_id, None)
+                self._camera_cancelled.pop(camera_id, None)
+                self._periodic_observe_s.pop(camera_id, None)
+                self._material_active.pop(camera_id, None)
+            if self._health_registry is not None:
+                try:
+                    self._health_registry.unregister_camera(camera_id)
+                except Exception:  # noqa: BLE001
+                    pass
+            return result
+
+    def _disable_camera_recording(self, camera_id):
+        """单相机录像停用（相机热移除的步骤 5）。兼容 self.recorders 的
+        两种既有形态：SegmentRecorder 列表（build_runtime 装配）→ 停进程
+        并摘除该相机条目；RecordingManager（nvr.py 老装配）→ 走它既有的
+        逐相机 disable。失败只记账不阻断移除（与录像整体降级语义一致）。
+        """
+        with self._project_lock:
+            for entry in list(self.recorders):
+                disable = getattr(entry, "disable", None)
+                if callable(disable):
+                    try:
+                        disable(camera_id)
+                    except Exception as exc:  # noqa: BLE001
+                        with self._lock:
+                            self._errors.append({
+                                "camera": camera_id,
+                                "stage": "remove-recording",
+                                "error": type(exc).__name__})
+                    continue
+                if getattr(entry, "camera_id", None) == camera_id:
+                    try:
+                        entry.stop()
+                    except Exception as exc:  # noqa: BLE001
+                        with self._lock:
+                            self._errors.append({
+                                "camera": camera_id,
+                                "stage": "remove-recording",
+                                "error": type(exc).__name__})
+                    self.recorders.remove(entry)
 
     def _health_feed(self, camera_id, action, *, error=None, source_ts=None):
         """把采集侧真实事实喂给可选的 Linux 看门狗（HealthRegistry）。
@@ -1225,7 +1538,12 @@ class ConvergenceRuntime:
                     "error": type(exc).__name__})
 
     def _live_camera_ids(self):
-        return [camera["id"] for camera in self.cameras
+        # 读 self._cameras_list 而不是 self.cameras 属性：这是实时相机的
+        # 周期 tick 热路径（每相机每秒一次），属性调用会引入函数调用与
+        # 拷贝开销。集合只在 _cameras_lock 内整体替换（原子快照切换），
+        # 直接读属性拿到的旧表/新表都是一致快照——线程安全性与读属性
+        # 副本相同，开销与热加载前完全一致。
+        return [camera["id"] for camera in self._cameras_list
                 if camera["id"] not in self._media_runs]
 
     def _media_tick(self, camera_id, media_now):
@@ -1251,7 +1569,11 @@ class ConvergenceRuntime:
         last_media_ts = None
         completed = False
         try:
-            while not self.stop_event.is_set():
+            # 相机热加载第一片：主循环除共享 stop_event 外还查 per-camera
+            # 取消标志（remove_camera 置位）。stop_event 语义不动——全局
+            # 停机行为零变化；取消标志只有 True/缺失两种取值，读侧无需锁。
+            while not (self.stop_event.is_set()
+                       or self._camera_cancelled.get(camera_id)):
                 if media is None:
                     self._tick_if_due(camera_id)
                 try:
@@ -1684,7 +2006,10 @@ class ConvergenceRuntime:
                     self._detection_drops.get(camera_id) or 0) + 1
 
     def _detection_worker(self, camera_id, state):
-        while not self.stop_event.is_set():
+        # 相机热加载第一片：该相机被移除（取消标志置位）后工作者退出，
+        # 不再为已摘除的相机空转。共享 stop_event 语义不动，全局停机零变化。
+        while not (self.stop_event.is_set()
+                   or self._camera_cancelled.get(camera_id)):
             try:
                 frame, mapped_ts, observations, capture_seq =                     state["queue"].get(timeout=0.5)
             except queue.Empty:
@@ -5847,6 +6172,58 @@ def main(argv=None, *, edition=None, stop_event=None, lifecycle_hook=None):
                                legacy_db=legacy_zone_db)
         state.convergence_db = event_db
         state.runtime = None
+
+        # 相机热加载第三片：空态 None→runtime 的进程内 bootstrap kit。
+        # 桌面添加首台启用相机后，工作台应用线程经本闭包一次性完成进程级
+        # 装配（与下方正常路径同一 build_runtime 参数集），之后的新增走
+        # add_camera 增量。重读档案——用户刚写入了新相机；异常原样上抛
+        # （应用线程捕获并如实记 failed，不造「已生效」）。
+        def _runtime_bootstrap():
+            from .config import load_venue
+            # 自含装配：bus/习惯化缓存/看门狗注册表在空态分支尚未初始化
+            # （正常路径在 :6270 之后才建），本闭包镜像同一初始化逻辑，
+            # 避免 NameError 与双实例（空态下无既有实例）。
+            venue_now = load_venue(args.config)
+            analyze_now = analyze_cameras(venue_now)
+            analyze_ids_now = {c["id"] for c in analyze_now}
+            enabled_now = [
+                c for c in venue_now.get("cameras", [])
+                if c.get("enabled", True) and c["id"] not in analyze_ids_now
+            ]
+            if not enabled_now:
+                raise ConvergenceStartupError("no_enabled_cameras")
+            bus_now = None
+            try:
+                from .convergence_bus import ConvergenceBus
+                bus_now = ConvergenceBus()
+            except Exception:  # noqa: BLE001
+                bus_now = None
+            habituation_now = None
+            if _cache_reuse_switch(venue_now.get("l3") or {}, venue_now):
+                try:
+                    from .p4_habituation import HabituationCache
+                    habituation_now = HabituationCache(event_db=event_db)
+                except Exception:  # noqa: BLE001
+                    habituation_now = None
+            from .health import HealthRegistry
+            registry_now = HealthRegistry(
+                [c["id"] for c in enabled_now], os.path.dirname(event_db))
+            state.health = registry_now
+            runtime_now = build_runtime(
+                venue_now, enabled_now, event_db=event_db,
+                merge_gap_s=args.merge_gap, quiesce_s=args.quiesce,
+                habituation=habituation_now, bus=bus_now,
+                baseline_db=baseline_db_path,
+                health_registry=registry_now).start()
+            state.runtime = runtime_now
+            _env_provider = _local_environment_provider(
+                venue_now,
+                getattr(runtime_now, 'understanding_provider', None))
+            if _env_provider is not None:
+                state.environment_provider = _env_provider
+            return runtime_now
+
+        state.runtime_bootstrap = _runtime_bootstrap
         try:
             from .instance_lock import bind_workbench, _active, entry_root
             workbench_root = _active.get() or entry_root(argv)
@@ -5862,7 +6239,7 @@ def main(argv=None, *, edition=None, stop_event=None, lifecycle_hook=None):
         server_thread.start()
         print("[convergence] 工作台: http://%s:%d" % (args.host, args.port))
         print("[convergence] 产品以空状态启动：在桌面设备页添加并启用相机，"
-              "重启后进入采集")
+              "添加后会自动在后台接入（热加载）")
         if not args.no_window:
             from .linux_shell import maybe_spawn_shell
             maybe_spawn_shell(args.host, args.port, workbench_root)

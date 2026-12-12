@@ -145,7 +145,8 @@ def test_zero_enabled_cameras_starts_empty_workbench(tmp_path, capsys, monkeypat
     )
 
     out = capsys.readouterr().out
-    assert "产品以空状态启动：在桌面设备页添加并启用相机，重启后进入采集" in out
+    assert ("产品以空状态启动：在桌面设备页添加并启用相机，"
+            "添加后会自动在后台接入（热加载）") in out
     assert "示例相机可在你添加自己的相机后于桌面删除" in out
 
 

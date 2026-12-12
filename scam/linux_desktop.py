@@ -6,12 +6,13 @@
 
 本刀范围与实现取舍：
 1. 已落壳 + 首页 + 事件页 + 回放页 + 设备页 + 设置页（导航 5 项全部可用；
-   左侧导航栏严格保持 5 项，不含高级入口）。设备页镜像 pages/devices.js
-   （分状态计数行 + 卡片网格 + 详情对话框 + 4 步添加向导），设置页镜像
-   pages/settings.js 六分区（understanding/storage/notify/rules/facts/
-   general，storage 与 notify 经 save_settings 真实读写）。**统一性未宣称：
-   关注区域圈选编辑器、设置页高级入口（advanced 页）、事件页部分详情
-   块展开均为后续刀；整组页面是否「已统一」以待独立验收为准。**
+   左侧导航栏严格保持 5 项，不含高级入口）+ 设置高级子页（第 11 条，非
+   导航项）。设备页镜像 pages/devices.js
+   （分状态计数行 + 卡片网格 + 详情对话框 + 4 步添加向导 + 关注区域圈选
+   编辑器，见第 10 条），设置页镜像 pages/settings.js 六分区
+   （understanding/storage/notify/rules/facts/general，storage 与 notify 经
+   save_settings 真实读写）。**统一性未宣称：事件页部分详情块展开仍为
+   后续刀；整组页面是否「已统一」以待独立验收为准。**
 2. 顶栏保留标题、状态胶囊与实时时钟；因尚未接入真实检索后端，
    不放置无功能的假搜索输入框。
 3. 所有界面文案均在启动时从 scam/ui/js/copy.js 实时解析，不硬编码中文字面量；
@@ -107,6 +108,57 @@
      定位 event_list 中该事件行并触发详情联动；未命中按约定选第 0 行；
    - COPY.home.recentMore 为事件页入口授权词条，本刀仅授权入表并以钉值
      测试锁定，首页暂不接动作（不放假按钮）。
+10. 设备详情「关注区域」圈选编辑器（ZonesEditorDialog；入口=详情对话框
+   「编辑圈选」按钮 desktop.zonesEdit）：
+   - 打开即以 GET /api/zones/<cam> 快照为准（DesktopApi.zones_raw 原样返回
+     status+payload 供错误原码透出）：grid 决定网格行列（缺省 18×22，同
+     server._camera_grid 缺省）；zones 整份载入（severity 等未识别键原样
+     保留，提交 payload 除 cells 外其余键原样带回）；runtime/revision 存
+     快照；GET 失败（404/网络中断）→ 对话框内如实显示服务器 error 原码、
+     不可编辑、不造网格不造数据。
+   - 左侧帧+网格覆盖画布（DesktopApi.frame_bytes；无帧/解不出图灰底如实
+     标注 devices.readFailed，不造假帧）；格子点/拖切换归属当前选中区域
+     （归属切换由对话框模型处理，单测走 dialog._toggle_cell 程序化路径，
+     不依赖合成鼠标拖动）；右侧区域列表（选中高亮其 cells，其余区域淡显，
+     允许重叠——normalize_zones 不禁止跨区域共享格子）+ 新增（默认 id 唯一
+     zone-N，可改名）+ 删除 + 保存/取消（common.save/common.cancel）。
+   - 保存经 DesktopApi.save_zones 整份提交 zones（服务器第 45 轮红线：
+     zones 键缺失≠清空，客户端整份提交防既有区域及规则被覆盖；
+     expected_revision 以快照 revision 透传——当前 server.py
+     /api/zones/save 处理器尚未从 body 读取该键，桌面只透传、不声称并发
+     保护）。成功且快照 runtime == "restart_required" → 对话框内提示
+     settings.restartRequired（保持打开，由用户关闭）；快照
+     runtime == "active" → devices.detailSaved 后关闭；400/503 → 显示
+     服务器 error 原码、保留未保存编辑不关闭。
+11. 设置高级子页（AdvancedPage；入口=设置页底部「分隔线 + 高级 ›」按钮
+   objectName=SettingsAdvancedBtn，词条 settings.navAdvanced；主窗栈第 7 页
+   index 6，settings 导航保持高亮=子页语义；页内左上「‹ 返回设置」
+   desktop.advancedBack 切回 index 5；「刷新」复用 common.refresh 重拉四节）：
+   - 运行状态：客户端 uptime（open_page 起算，如实「已运行 X」，
+     advanced.kpiUptime + common.durationHM）+ /api/health 要点
+     （DesktopApi.health 原样 (status, payload)：count→common.camerasCount、
+     runtime.understanding.queued→advanced.kpiQueue、recording 列表长度
+     以字段名原样承载（无授权标签词条，copy.js 头注允许高级页出现内部
+     字段名），失败优先响应体 error 原码否则 HTTP 状态码、缺键
+     「未测」，不造数据）；
+   - 处理流程：L1–L4 阶段展示（advanced.stage*），首刀无逐阶段计量
+     端点，逐项如实「未测」不造假状态；
+   - 模型：DesktopApi.models 原样透传 catalog_view；models 逐行
+     「名称 · 状态」（installed 三态：true→capabilityOk、false→
+     capabilityMissing、缺失→未测，与 pages/advanced.js 同措辞）；
+     503 {"error": "models_unavailable"} 或失败原码展示；空/缺失如实
+     advanced.modelsEmpty；
+   - 能力清单：DesktopApi.capabilities 原样透传 probe dict（结构以实测
+     为准：{schema, items:[{id,title,status,reason,how}], summary:
+     {available,requires,unavailable}}）；summary 计数行（缺失以
+     common.dash 占位）、items 逐行「标题 · 状态 · 原因 · 办法」（状态
+     三键映射 advanced.capability*，未识别状态码直显原码，status 缺失
+     「未测」，reason/how 缺失整段跳过），items 空/缺失如实
+     common.noData；
+   - 各节独立 try/容错显示，一节端点失败不影响其余节；
+   - 未做（登记，不实现）：任务记录/操作记录/调试信息/旧版数据节、
+     事件调试直达、状态胶囊「运行详情」弹层、Ctrl+Shift+D 快捷键、
+     copyDiagnostics/openDataDir 动作。
 
 文案口径：解法⑤桌面文案已由 copy.js 顶层 desktop 段授权（reanalyze /
 query / openSource / sourceOffsetNote / layer* / reason* / noCoverage），
@@ -129,6 +181,18 @@ segqFrames / segqMetaTotal / segqMetaUnlabeled / segqNote）。status 行
 只有 answered 用授权词，error:<ExcKind> / skipped_budget /
 skipped_queue_busy / 未知 status 一律直显原码；segqStatusSkipped
 授权词用于 meta 行跳过段数部分。
+设备详情圈选编辑器新增授权：desktop.zones* 六键（zonesEdit /
+zonesAdd / zonesDelete / zonesEmpty / zonesLoadFail / zonesSaveFail，
+后两键为前缀、后接服务器原码或 HTTP 状态）；保存/取消复用
+common.save/common.cancel，重启生效提示复用 settings.restartRequired，
+区域格数复用 devices.zoneCells，无帧注记复用 devices.readFailed，
+区域名标签复用 devices.detailName。
+设置高级子页新增授权：desktop.advancedBack 一键（「‹」方向符号由界面
+拼接，不在词表内）；高级页其余词条全部复用既有词条（advanced.statusTitle /
+pipelineTitle / modelsTitle / capabilitiesTitle / stage* / kpiUptime /
+kpiQueue / capability* / modelsEmpty、common.refresh / common.notMeasured /
+common.dash / common.noData / common.durationHM / common.camerasCount、
+settings.navAdvanced），不新增中文标签键。
 
 文案缺口登记（copy.js 尚无对应授权键，界面暂以英文短语承载；补键授权后
 方可换词表中文，在此之前绝不硬编码中文）：
@@ -138,6 +202,18 @@ skipped_queue_busy / 未知 status 一律直显原码；segqStatusSkipped
 | analyze 偏移定位取帧按钮 | Locate frame at offset（SOURCE_FRAME_LOCATE_LABEL） | desktop.locateSourceFrame |
 | 事件详情同源关联小节标题 | Same-origin links（EVENT_LINKS_TITLE_TEXT） | desktop.linkedTitle |
 | desktop.sourceOffsetNote 语义替换（旧措辞「打开后需手动定位到该偏移」已不成立：桌面现按偏移自动取帧定位；暂复用原键作 offset 标注） | 复用 desktop.sourceOffsetNote + common.seconds 组合 | desktop.sourceOffsetLocated |
+
+相机热加载第二片状态词（设计合同钉值中文词，copy.js 冻结暂无授权键；
+四态词条已授权入词表（desktop.cameraHot*，copy.js desktop 段）；渲染经
+_t 查词表，常量名承载词表键路径
+切换测试钉值）：
+
+| 缺口用途 | 现用词（模块常量） | 建议 copy.js 键 |
+|---|---|---|
+| 设备页/向导 queued 提示 | 热加载中… | desktop.cameraHotQueued（已授权换词表） |
+| 设备页 applying 提示 | 正在接入… | desktop.cameraHotApplying（同上） |
+| 设备页 active 提示 | 已接入 | desktop.cameraHotActive（同上） |
+| 设备页 failed 前缀（后接 ：error 原码） | 接入失败 | desktop.cameraHotFailed（同上） |
 """
 
 from __future__ import annotations
@@ -152,6 +228,7 @@ from pathlib import Path
 import re
 import sys
 import threading
+import time
 from typing import Any, Callable
 from urllib.parse import quote, urlencode
 
@@ -287,6 +364,14 @@ UNATTACHED_TITLE_TEXT = "Unattached observations"
 UNATTACHED_NONE_TEXT = "No unattached observations in this window"
 # 事件详情「同源关联」小节标题（解法②；文案缺口登记见模块 docstring）
 EVENT_LINKS_TITLE_TEXT = "Same-origin links"
+
+# —— 相机热加载第二片状态词（copy.js 冻结暂无授权键；设计合同钉值，
+# 模块常量承载；补键授权后换词表，登记见模块 docstring 文案缺口表）——
+# 行 runtime_status → 设备页卡片状态行文案；failed 接 runtime_error 原码。
+CAMERA_HOT_STATUS_QUEUED_KEY = "desktop.cameraHotQueued"
+CAMERA_HOT_STATUS_APPLYING_KEY = "desktop.cameraHotApplying"
+CAMERA_HOT_STATUS_ACTIVE_KEY = "desktop.cameraHotActive"
+CAMERA_HOT_STATUS_FAILED_KEY = "desktop.cameraHotFailed"
 
 # 事件窗右端的 merge_gap 缓冲（秒）：对齐 event_projector 归并窗默认值，
 # 覆盖闭合后缓冲尾内仍未归属的迟到观察。
@@ -876,9 +961,19 @@ class DesktopApi:
             ),
         }
 
-    def attention(self) -> list[dict[str, Any]]:
-        """获取 /api/ui/attention 需要关注的事件列表。"""
-        status, data = self._get_json("/api/ui/attention")
+    def attention(self, limit: int | None = None) -> list[dict[str, Any]]:
+        """获取 /api/ui/attention 需要关注的事件列表。
+
+        limit 为服务器既有 query 参数的纯透传（服务器接受 1..20）；缺省
+        不带 query（服务器默认 3），首页刷新 worker 显式传 20 供顶栏铃铛
+        计数与首页卡共用一次拉取。
+        """
+        path = (
+            "/api/ui/attention?limit=%d" % max(1, min(int(limit), 20))
+            if limit is not None
+            else "/api/ui/attention"
+        )
+        status, data = self._get_json(path)
         if status != 200:
             return []
         if isinstance(data, list):
@@ -1059,6 +1154,65 @@ class DesktopApi:
         path = f"/api/zones/{quote(str(camera_id), safe='')}"
         status, data = self._get_json(path)
         return data if status == 200 and isinstance(data, dict) else None
+
+    def zones_raw(self, camera_id: str) -> tuple[int, Any]:
+        """GET /api/zones/<cam> 原样返回 (status, payload)，供圈选编辑器读取。
+
+        与 zones() 的差别：失败时把 HTTP 状态码与响应体（含
+        {"error": 原码}，未知相机 404 → "camera not found"）交给调用方如实
+        展示，不吞成 None；网络异常 → (0, None)。
+        """
+        if not camera_id:
+            return 0, None
+        path = f"/api/zones/{quote(str(camera_id), safe='')}"
+        return self._get_json(path)
+
+    def feedback(
+        self,
+        event_id: str,
+        *,
+        misreport: bool | None = None,
+        display_name: str | None = None,
+        request_id: str | None = None,
+    ) -> tuple[int, Any]:
+        """POST /api/v2/events/feedback 纯透传（understanding 写路径）。
+
+        body 仅携带非 None 字段。合同：200 {"ok": true, "status":
+        "recorded"|"idempotent", ...}；404 event_not_found；409
+        request_id_conflict；400 invalid_event_id/invalid_feedback/
+        invalid_request_id；503 feedback_unavailable。收敛链写新库并驱动
+        误报学习，事件不在新库由服务器落回旧库。display_name 桌面暂无
+        显示位，本客户端不主动使用（透传能力保留）。
+        """
+        body: dict[str, Any] = {"event_id": str(event_id)}
+        if misreport is not None:
+            body["misreport"] = bool(misreport)
+        if display_name is not None:
+            body["display_name"] = str(display_name)
+        if request_id is not None:
+            body["request_id"] = str(request_id)
+        return self._post_json("/api/v2/events/feedback", body)
+
+    def save_zones(
+        self,
+        camera_id: str,
+        zones: list[dict[str, Any]],
+        expected_revision: int | None = None,
+    ) -> tuple[int, Any]:
+        """POST /api/zones/save 整份透传 zones 列表（服务器第 45 轮红线）。
+
+        zones 键缺失≠清空：客户端必须整份提交（含未改动区域与 severity 等
+        未识别字段），否则既有区域及其规则被覆盖——列表内容由调用方保证
+        完整，本方法不裁剪不合并。expected_revision 非 None 时原样加入
+        body 透传；注：当前 server.py 的 /api/zones/save 处理器尚未从 body
+        读取该键（state.save_zones 支持乐观锁但 HTTP 层未接线），本客户端
+        只透传，不声称并发保护。成功 200 {"ok": true, ...result}；
+        400 {"error": 原码}；503 {"error": "db_unavailable"}。
+        """
+        body: dict[str, Any] = {"camera": camera_id, "zones": zones}
+        if expected_revision is not None:
+            body["expected_revision"] = expected_revision
+        return self._post_json("/api/zones/save", body)
 
     def settings_view(self) -> dict[str, Any]:
         """获取 /api/ui/settings 只读视图；读不到如实返回空 dict。"""
@@ -1457,6 +1611,58 @@ class DesktopApi:
             body["camera_id"] = str(camera_id)
         return self._post_json("/api/ui/analyze/reanalyze", body)
 
+    def health(self) -> tuple[int, Any]:
+        """GET /api/health 原样返回 (status, payload)，高级页运行状态节读取。
+
+        与 zones_raw 同构：失败时把 HTTP 状态码与响应体交给调用方如实
+        展示，不吞不造；网络异常 → (0, None)。
+        """
+        return self._get_json("/api/health")
+
+    def models(self) -> tuple[int, Any]:
+        """GET /api/models 原样返回 (status, payload)（catalog_view）。
+
+        成功 200 {"schema", "models": [...], ...}（逐行 name/installed/
+        selected 等字段由行自带）；503 {"schema", "models": [],
+        "error": "models_unavailable"} 或其它失败把原码交给调用方如实
+        展示；网络异常 → (0, None)。
+        """
+        return self._get_json("/api/models")
+
+    def capabilities(self) -> tuple[int, Any]:
+        """GET /api/capabilities 原样返回 (status, payload)（probe dict）。
+
+        结构以实测为准：{"schema": "scam.capabilities/v1", "items":
+        [{id, title, status: available|requires|unavailable, reason, how}],
+        "summary": {available, requires, unavailable}}；reason/how 可缺席，
+        调用方按键有无渲染、缺失不造；网络异常 → (0, None)。
+        """
+        return self._get_json("/api/capabilities")
+
+    def audit(self, limit: int = 50) -> tuple[int, Any]:
+        """GET /api/audit?limit=N 原样返回 (status, payload)。
+
+        合同：{"entries": [{audit_id, actor, role, action, target, result,
+        detail, t_audit}, ...]}；服务器夹取 1..500。access 控制未启用
+        （单用户场景）默认允许；启用后无能力 → 403 {"error": "forbidden"}，
+        调用方原码展示。网络异常 → (0, None)。
+        """
+        return self._get_json(
+            "/api/audit?limit=%d" % max(1, min(int(limit), 500))
+        )
+
+    def legacy_review(self) -> tuple[int, Any]:
+        """GET /api/review 原样透传（旧版数据节；无旧库时失败原码展示）。"""
+        return self._get_json("/api/review")
+
+    def legacy_patterns(self) -> tuple[int, Any]:
+        """GET /api/patterns 原样透传（旧版数据节计数卡）。"""
+        return self._get_json("/api/patterns")
+
+    def legacy_events(self) -> tuple[int, Any]:
+        """GET /api/events 原样透传（旧版数据节计数卡）。"""
+        return self._get_json("/api/events")
+
     def fetch_bytes(self, path: str) -> bytes | None:
         """获取本机 API 二进制资源（如关键帧/录像端点），自动剥离 #t= 片段。"""
         if not path or not isinstance(path, str):
@@ -1660,6 +1866,7 @@ def _create_events_page_class():
         QFrame,
         QHBoxLayout,
         QLabel,
+        QLineEdit,
         QListWidget,
         QListWidgetItem,
         QPushButton,
@@ -1684,6 +1891,10 @@ def _create_events_page_class():
         # 「淘汰帧取回账」单帧取回完成信号（工作线程 → 主线程；
         # payload 为 {"event_id","seq","row_id","result"} dict）
         evicted_fetch_done = Signal(object)
+
+        # 「标记为误报」提交完成信号（工作线程 → 主线程；
+        # payload 为 {"event_id","result"} dict，result=(status, data)）
+        misreport_done = Signal(object)
 
         def __init__(
             self,
@@ -1735,10 +1946,15 @@ def _create_events_page_class():
             # （lambda: MainWindow._switch_nav("events") 同构回调）。未注入时
             # 行点击只做事件页内 focus_event 定位，不跳转也不崩。
             self.navigate_to_events: Callable[[], None] | None = None
+            # 「在高级页调试」回调：MainWindow 装配注入；未注入点击不动作。
+            self.request_debug_in_advanced: (
+                Callable[[str], None] | None
+            ) = None
             # QDesktopServices.openUrl 注入点（单测替换，避免真开系统播放器）
             self._url_opener = QDesktopServices.openUrl
             self.source_frame_done.connect(self._on_source_frame_done)
             self.evicted_fetch_done.connect(self._on_evicted_fetch_done)
+            self.misreport_done.connect(self._on_misreport_done)
             self._build_ui()
 
         @property
@@ -1858,6 +2074,20 @@ def _create_events_page_class():
             right_layout = QVBoxLayout(right_pane)
             right_layout.setContentsMargins(16, 14, 16, 14)
             right_layout.setSpacing(10)
+
+            # 「在高级页调试」：选中事件后可见（回调由 MainWindow 装配注入；
+            # 未注入时点击仅页内不动作不崩）。
+            self.debug_advanced_btn = QPushButton(
+                "› " + self._t("advanced.debugTitle"), right_pane
+            )
+            self.debug_advanced_btn.setObjectName("DebugInAdvancedBtn")
+            self.debug_advanced_btn.setVisible(False)
+            self.debug_advanced_btn.clicked.connect(
+                self._emit_debug_in_advanced
+            )
+            right_layout.addWidget(
+                self.debug_advanced_btn, 0, Qt.AlignmentFlag.AlignRight
+            )
 
             self.detail_hint_label = QLabel(self._t("events.selectHint"), right_pane)
             self.detail_hint_label.setStyleSheet("color: #A1A7B0; padding: 16px;")
@@ -2005,6 +2235,7 @@ def _create_events_page_class():
             return False
 
         def _clear_detail(self) -> None:
+            self.debug_advanced_btn.setVisible(False)
             self.detail_blocks.clear()
             self.source_playback_widgets.clear()
             self._source_playback_label = None
@@ -2012,6 +2243,9 @@ def _create_events_page_class():
             self._source_playback_event_id = None
             self._source_frame_view = None
             self._source_frame_note = None
+            self._misreport_btn = None
+            self._learning_status_label = None
+            self._learning_event_id = None
             self.unattached_label = None
             self.event_links_label = None
             self.reread_label = None
@@ -2046,6 +2280,19 @@ def _create_events_page_class():
                 return
             detail = self.api.event_detail(str(event_id))
             self._render_detail(detail, event_id=str(event_id))
+            self.debug_advanced_btn.setVisible(True)
+
+        def _emit_debug_in_advanced(self) -> None:
+            """当前选中事件 → 高级页调试节（回调未注入则不动作不崩）。"""
+            current = self.event_list.currentItem()
+            if current is None:
+                return
+            event_id = current.data(Qt.ItemDataRole.UserRole)
+            if not event_id:
+                return
+            callback = self.request_debug_in_advanced
+            if callable(callback):
+                callback(str(event_id))
 
         @staticmethod
         def _block_count(val: Any) -> int:
@@ -2084,6 +2331,10 @@ def _create_events_page_class():
                     lbl = QLabel(raw_text[:400], self.detail_blocks_host)
                     lbl.setWordWrap(True)
                 else:
+                    if block_key == "learning":
+                        # learning 块由 _render_learning 专用渲染（真实展开
+                        # + 误报标记写路径），不走通用计数标题占位。
+                        continue
                     count = self._block_count(val)
                     if block_key == "keyframes":
                         title = self._t("events.keyframe", {"i": 1, "n": count})
@@ -2141,6 +2392,201 @@ def _create_events_page_class():
             if event_id and self._render_evicted_retrieval(event_id):
                 self.detail_hint_label.setVisible(False)
                 self.detail_scroll.setVisible(True)
+
+            if event_id and self._render_learning(
+                detail.get("learning"), event_id
+            ):
+                self.detail_hint_label.setVisible(False)
+                self.detail_scroll.setVisible(True)
+
+        def _render_learning(
+            self, block: Any, event_id: str
+        ) -> bool:
+            """learning 块真实展开 + 「标记为误报」写路径（understanding）。
+
+            对任意事件详情渲染（标题+按钮=写入口；新事件无反馈行也要能
+            标记第一次误报）。字段行只在数据存在时出现——不造数据；label/
+            display_name 原样显示不翻译；misreport=true 时按钮转「已标记
+            误报」禁用（诚实幂等）。点击经工作线程 POST v2 feedback，绝不
+            阻塞 UI 事件循环。
+            """
+            if not isinstance(block, dict):
+                block = {}
+            host = QWidget(self.detail_blocks_host)
+            lay = QVBoxLayout(host)
+            lay.setContentsMargins(0, 0, 0, 0)
+            lay.setSpacing(6)
+            title = QLabel(self._t("desktop.learnTitle"), host)
+            title.setObjectName("DetailBlock_learning")
+            title.setStyleSheet(
+                "background-color: #1B1F25; "
+                "border: 1px solid rgba(255, 255, 255, 0.08); "
+                "border-radius: 6px; padding: 8px 10px; font-weight: bold;"
+            )
+            lay.addWidget(title)
+
+            lines: list[str] = []
+            if block.get("quiet"):
+                lines.append(self._t("desktop.learnQuiet"))
+            if block.get("label") is not None:
+                lines.append(str(block["label"]))
+            if block.get("display_name") is not None:
+                lines.append(str(block["display_name"]))
+            marked = block.get("misreport") is True
+            if lines:
+                fields = QLabel("\n".join(lines), host)
+                fields.setObjectName("DetailBlock_learning_fields")
+                fields.setWordWrap(True)
+                fields.setStyleSheet("color: #A1A7B0; padding: 0 2px;")
+                lay.addWidget(fields)
+
+            row = QHBoxLayout()
+            row.setContentsMargins(0, 0, 0, 0)
+            self._misreport_btn = QPushButton(
+                self._t(
+                    "desktop.misreportMarked"
+                    if marked
+                    else "desktop.misreportMark"
+                ),
+                host,
+            )
+            self._misreport_btn.setObjectName("MisreportBtn")
+            self._misreport_btn.setEnabled(not marked)
+            self._misreport_btn.clicked.connect(self._mark_misreport)
+            row.addWidget(self._misreport_btn)
+            row.addStretch(1)
+            lay.addLayout(row)
+
+            # 改名行（display_name 写入口；列表级显示位缓议登记）
+            name_row = QHBoxLayout()
+            name_row.setContentsMargins(0, 0, 0, 0)
+            self._rename_input = QLineEdit(host)
+            self._rename_input.setObjectName("RenameInput")
+            self._rename_input.setPlaceholderText(
+                self._t("devices.detailName")
+            )
+            if block.get("display_name") is not None:
+                self._rename_input.setText(str(block["display_name"]))
+            name_row.addWidget(self._rename_input, 1)
+            self._rename_btn = QPushButton(self._t("common.save"), host)
+            self._rename_btn.setObjectName("RenameSaveBtn")
+            self._rename_btn.clicked.connect(self._save_rename)
+            name_row.addWidget(self._rename_btn)
+            lay.addLayout(name_row)
+
+            status = QLabel("", host)
+            status.setObjectName("MisreportStatus")
+            status.setStyleSheet("color: #F0524F; font-size: 12px;")
+            status.setWordWrap(True)
+            status.setVisible(False)
+            lay.addWidget(status)
+            self._learning_status_label = status
+            self._learning_event_id = str(event_id)
+
+            self.detail_blocks_layout.insertWidget(
+                self.detail_blocks_layout.count() - 1, host
+            )
+            return True
+
+        def _mark_misreport(self) -> None:
+            """误报标记：工作线程 POST v2 feedback（request_id 幂等键）。"""
+            btn = getattr(self, "_misreport_btn", None)
+            if btn is not None:
+                btn.setEnabled(False)
+            eid = getattr(self, "_learning_event_id", None)
+            if not eid:
+                return
+            request_id = "desktop-misreport-%s-%d" % (
+                eid,
+                int(time.time() * 1000),
+            )
+
+            def _worker() -> None:
+                result = self.api.feedback(
+                    str(eid), misreport=True, request_id=request_id
+                )
+                self.misreport_done.emit(
+                    {"event_id": str(eid), "result": result,
+                     "kind": "misreport"}
+                )
+
+            threading.Thread(target=_worker, daemon=True).start()
+
+        def _save_rename(self) -> None:
+            """改名保存：工作线程 POST v2 feedback display_name（空文本不动作）。"""
+            btn = getattr(self, "_rename_btn", None)
+            if btn is not None:
+                btn.setEnabled(False)
+            eid = getattr(self, "_learning_event_id", None)
+            if not eid:
+                return
+            input_box = getattr(self, "_rename_input", None)
+            name = (
+                input_box.text().strip()
+                if input_box is not None
+                else ""
+            )
+            if not name:
+                if btn is not None:
+                    btn.setEnabled(True)
+                return
+            request_id = "desktop-rename-%s-%d" % (
+                eid,
+                int(time.time() * 1000),
+            )
+
+            def _worker() -> None:
+                result = self.api.feedback(
+                    str(eid), display_name=name, request_id=request_id
+                )
+                self.misreport_done.emit(
+                    {"event_id": str(eid), "result": result,
+                     "kind": "rename"}
+                )
+
+            threading.Thread(target=_worker, daemon=True).start()
+
+        def _on_misreport_done(self, payload: dict[str, Any]) -> None:
+            """误报标记回传：成功重拉详情刷新块；失败行内原码不造成功。"""
+            eid = str(payload.get("event_id") or "")
+            status, data = payload.get("result") or (0, None)
+            ok = (
+                status == 200
+                and isinstance(data, dict)
+                and data.get("ok") is True
+            )
+            if ok:
+                current = self.event_list.currentItem()
+                cur_id = (
+                    str(current.data(Qt.ItemDataRole.UserRole))
+                    if current is not None
+                    else None
+                )
+                if cur_id == eid:
+                    detail = self.api.event_detail(eid)
+                    self._render_detail(detail, event_id=eid)
+                return
+            code = (
+                str(data.get("error"))
+                if isinstance(data, dict) and data.get("error")
+                else f"HTTP {status}"
+            )
+            kind = payload.get("kind") or "misreport"
+            fail_key = (
+                "desktop.renameFail" if kind == "rename"
+                else "desktop.misreportFail"
+            )
+            status_label = getattr(self, "_learning_status_label", None)
+            if status_label is not None:
+                status_label.setText(self._t(fail_key) + code)
+                status_label.setVisible(True)
+            btn = getattr(self, "_misreport_btn", None)
+            if btn is not None and self._learning_event_id == eid:
+                btn.setEnabled(True)
+            if kind == "rename":
+                rename_btn = getattr(self, "_rename_btn", None)
+                if rename_btn is not None:
+                    rename_btn.setEnabled(True)
 
         def _find_event_card(self, event_id: str) -> dict[str, Any] | None:
             """从列表缓存中找事件卡片（event_id 字符串比对）。"""
@@ -4184,8 +4630,8 @@ def get_playback_page_class():
 
 def _create_devices_page_class():
     """延迟导入 PySide6 构建 DevicesPage（镜像 pages/devices.js 信息架构）。"""
-    from PySide6.QtCore import Qt
-    from PySide6.QtGui import QPixmap
+    from PySide6.QtCore import QPoint, QRectF, Qt
+    from PySide6.QtGui import QColor, QPainter, QPixmap
     from PySide6.QtWidgets import (
         QCheckBox,
         QDialog,
@@ -4196,6 +4642,7 @@ def _create_devices_page_class():
         QHBoxLayout,
         QLabel,
         QLineEdit,
+        QListWidget,
         QMessageBox,
         QPushButton,
         QRadioButton,
@@ -4204,6 +4651,562 @@ def _create_devices_page_class():
         QWidget,
     )
 
+    # 圈选编辑器网格常量：缺省行列与 server._camera_grid（zones.py
+    # DEFAULT_ROWS/DEFAULT_COLS）一致；单格边长只影响画布像素尺寸。
+    ZONES_GRID_DEFAULT_ROWS = 18
+    ZONES_GRID_DEFAULT_COLS = 22
+    ZONES_GRID_CELL_PX = 22
+    # 新增区域默认 id 前缀 zone-N（与 pages/devices.js 的 zone-{Date.now()}
+    # 同族；N 从 1 起跳过既有 id，保证唯一且匹配 zones.py ZONE_ID_RE）。
+    ZONES_NEW_ID_PREFIX = "zone-"
+
+    class _ZonesGridCanvas(QWidget):
+        """帧+网格覆盖画布：rows×cols 格，点/拖切换当前选中区域的格子归属。
+
+        画布只做坐标转译与着色：鼠标按下/左键拖入新格时回调 on_cell(idx)，
+        归属切换由 ZonesEditorDialog 模型处理（单测走 dialog._toggle_cell
+        程序化路径，不依赖合成鼠标拖动）。无帧/字节解不出图时如实灰底
+        （帧注记由对话框负责），不造假帧。
+        """
+
+        def __init__(self, rows: int, cols: int, on_cell, parent=None) -> None:
+            super().__init__(parent)
+            self._rows = int(rows)
+            self._cols = int(cols)
+            self._on_cell = on_cell
+            self._pixmap: QPixmap | None = None
+            # zone 行下标 → 该区域成员格集合（仅 dict 行；非 dict 行不上色）。
+            self._members_by_zone: dict[int, set[int]] = {}
+            self._selected: int | None = None
+            self._last_cell: int | None = None
+            self.setFixedSize(
+                self._cols * ZONES_GRID_CELL_PX,
+                self._rows * ZONES_GRID_CELL_PX,
+            )
+
+        @property
+        def rows(self) -> int:
+            return self._rows
+
+        @property
+        def cols(self) -> int:
+            return self._cols
+
+        def set_frame(self, raw: bytes | None) -> None:
+            pix: QPixmap | None = None
+            if raw:
+                candidate = QPixmap()
+                # 字节解不出图 → pix 保持 None，灰底如实，不造假帧。
+                if candidate.loadFromData(bytes(raw)):
+                    pix = candidate
+            self._pixmap = pix
+            self.update()
+
+        def set_state(
+            self,
+            members_by_zone: dict[int, set[int]],
+            selected: int | None,
+        ) -> None:
+            self._members_by_zone = members_by_zone
+            self._selected = selected
+            self.update()
+
+        def _cell_at(self, pos: QPoint) -> int:
+            col = int(pos.x() * self._cols / max(1, self.width()))
+            row = int(pos.y() * self._rows / max(1, self.height()))
+            col = min(self._cols - 1, max(0, col))
+            row = min(self._rows - 1, max(0, row))
+            return row * self._cols + col
+
+        def mousePressEvent(self, event) -> None:  # noqa: N802 (Qt 槽命名)
+            if event.button() == Qt.MouseButton.LeftButton:
+                idx = self._cell_at(event.position().toPoint())
+                self._last_cell = idx
+                self._on_cell(idx)
+            super().mousePressEvent(event)
+
+        def mouseMoveEvent(self, event) -> None:  # noqa: N802 (Qt 槽命名)
+            if event.buttons() & Qt.MouseButton.LeftButton:
+                idx = self._cell_at(event.position().toPoint())
+                if idx != self._last_cell:
+                    self._last_cell = idx
+                    self._on_cell(idx)
+            super().mouseMoveEvent(event)
+
+        def paintEvent(self, event) -> None:  # noqa: N802 (Qt 槽命名)
+            painter = QPainter(self)
+            painter.fillRect(self.rect(), QColor("#101216"))
+            if self._pixmap is not None:
+                scaled = self._pixmap.scaled(
+                    self.width(),
+                    self.height(),
+                    Qt.AspectRatioMode.KeepAspectRatio,
+                    Qt.TransformationMode.SmoothTransformation,
+                )
+                painter.drawPixmap(
+                    (self.width() - scaled.width()) // 2,
+                    (self.height() - scaled.height()) // 2,
+                    scaled,
+                )
+            selected_cells = (
+                self._members_by_zone.get(self._selected)
+                if self._selected is not None
+                else None
+            )
+            other_cells: set[int] = set()
+            for zi, cells in self._members_by_zone.items():
+                if zi != self._selected:
+                    other_cells |= cells
+            cw = self.width() / self._cols
+            ch = self.height() / self._rows
+            for idx in range(self._rows * self._cols):
+                row, col = divmod(idx, self._cols)
+                rect = QRectF(
+                    col * cw + 1.0, row * ch + 1.0, cw - 2.0, ch - 2.0
+                )
+                if selected_cells and idx in selected_cells:
+                    # 选中区域：accent 高亮（同导航蓝）。
+                    painter.fillRect(rect, QColor(61, 139, 253, 150))
+                elif idx in other_cells:
+                    # 其余区域：中性淡显，提示已被别的区域占用。
+                    painter.fillRect(rect, QColor(138, 146, 156, 90))
+                painter.setPen(QColor(255, 255, 255, 28))
+                painter.drawRect(rect)
+            painter.end()
+
+    class ZonesEditorDialog(QDialog):
+        """关注区域圈选编辑器（设备详情对话框「编辑圈选」进入）。
+
+        数据面（详见模块 docstring 第 10 条）：
+        - 打开即 GET /api/zones/<cam>（zones_raw）快照：grid 行列（缺省
+          18×22）；zones 整份载入，severity 等未识别键原样保留；
+          runtime/revision 存快照。加载失败 → 如实显示 error 原码、
+          _editable=False，不造网格不造数据，保存/新增/删除/圈选全部拒绝。
+        - _zones 为整份行列表（含非 dict 行原样保留——仅展示与删除，避免
+          保存时静默丢行）；dict 行 cells 载入即规范化为 sorted(unique int)，
+          与 normalize_zones 落库形态一致（合同内数据无差异，异常旧行以
+          服务器 400 原码如实回显）。
+        - 保存整份提交（每行 dict(z) 后仅替换 cells），400/503 显示服务器
+          error 原码并保留未保存编辑不关闭；成功且快照 runtime ==
+          "restart_required" → settings.restartRequired 提示并保持打开；
+          快照 runtime == "active" → devices.detailSaved 后 accept() 关闭。
+        """
+
+        def __init__(
+            self,
+            api,
+            camera_id: str,
+            states,
+            parent: QWidget | None = None,
+        ) -> None:
+            super().__init__(parent)
+            self._api = api
+            self._camera_id = str(camera_id)
+            self._states = states
+            self.was_saved = False
+            self._editable = False
+            self._selected: int | None = None
+            self._syncing = False
+            self._zones: list[Any] = []
+            self._snapshot_runtime = ""
+            self._snapshot_revision: Any = None
+            self._rows = ZONES_GRID_DEFAULT_ROWS
+            self._cols = ZONES_GRID_DEFAULT_COLS
+            self._load_error: str | None = None
+            self._refs: dict[str, Any] = {}
+            self.setWindowTitle(self._t("devices.detailZones"))
+            self._load_snapshot()
+            self._build_ui()
+            if self._editable:
+                self._load_frame()
+                self._refresh_list(select=0 if self._zones else None)
+
+        # ---- 文案辅助 -------------------------------------------------
+        def _t(self, path: str, vars_dict=None) -> str:
+            return _copy_t(self._states.copy, path, vars_dict)
+
+        # ---- 加载与快照 ------------------------------------------------
+        def _load_snapshot(self) -> None:
+            status, payload = self._api.zones_raw(self._camera_id)
+            if status == 200 and isinstance(payload, dict):
+                grid = payload.get("grid")
+                if isinstance(grid, dict):
+                    rows = grid.get("rows")
+                    cols = grid.get("cols")
+                    # 行列非法（非 int/非正）→ 回退合同缺省 18×22，不造第三套数。
+                    if (
+                        isinstance(rows, int)
+                        and not isinstance(rows, bool)
+                        and rows > 0
+                    ):
+                        self._rows = rows
+                    if (
+                        isinstance(cols, int)
+                        and not isinstance(cols, bool)
+                        and cols > 0
+                    ):
+                        self._cols = cols
+                raw_rows = payload.get("zones")
+                # GET 合同恒含 zones 键（zone_config）；缺键/非 list 按空表
+                # 处理——保存红线（缺失≠清空）约束的是请求体，客户端永远
+                # 整份提交本次载入内容，此处不回读服务器以外的隐藏数据。
+                for z in raw_rows if isinstance(raw_rows, list) else []:
+                    if isinstance(z, dict):
+                        row = dict(z)
+                        cells = row.get("cells")
+                        row["cells"] = (
+                            sorted(
+                                {
+                                    c
+                                    for c in cells
+                                    if isinstance(c, int)
+                                    and not isinstance(c, bool)
+                                }
+                            )
+                            if isinstance(cells, list)
+                            else []
+                        )
+                        self._zones.append(row)
+                    else:
+                        # 非 dict 行原样保留（保存时原样带回，不静默丢行）。
+                        self._zones.append(z)
+                runtime = payload.get("runtime")
+                self._snapshot_runtime = (
+                    str(runtime) if runtime is not None else ""
+                )
+                revision = payload.get("revision")
+                if isinstance(revision, int) and not isinstance(revision, bool):
+                    self._snapshot_revision = revision
+                self._editable = True
+            else:
+                # GET 失败：如实透出服务器 error 原码（body 无 error 时按
+                # HTTP 状态显示），不可编辑、不造数据。
+                self._load_error = self._t("desktop.zonesLoadFail") + (
+                    str(payload.get("error"))
+                    if isinstance(payload, dict) and payload.get("error")
+                    else f"HTTP {status}"
+                )
+
+        def _load_frame(self) -> None:
+            raw = None
+            try:
+                raw = self._api.frame_bytes(self._camera_id)
+            except Exception:  # noqa: BLE001  # 取帧失败按无帧灰底，如实注记
+                raw = None
+            grid = self._refs.get("grid")
+            if grid is not None:
+                grid.set_frame(raw)
+            note = self._refs.get("frame_note")
+            if note is not None:
+                note.setText("" if raw else self._t("devices.readFailed"))
+
+        # ---- 界面 ------------------------------------------------------
+        def _build_ui(self) -> None:
+            layout = QVBoxLayout(self)
+            status_label = QLabel(self._load_error or "", self)
+            status_label.setWordWrap(True)
+            status_label.setStyleSheet("color: #F0524F; font-size: 12px;")
+            self._refs["status"] = status_label
+            if not self._editable:
+                # 加载失败：只有错误行与关闭键，不画空网格（不造数据）。
+                layout.addWidget(status_label)
+                close_btn = QPushButton(self._t("common.close"), self)
+                close_btn.clicked.connect(self.reject)
+                layout.addWidget(close_btn, 0, Qt.AlignRight)
+                self._refs["close_btn"] = close_btn
+                return
+            body = QHBoxLayout()
+            left = QVBoxLayout()
+            grid = _ZonesGridCanvas(
+                self._rows, self._cols, self._toggle_cell, self
+            )
+            self._refs["grid"] = grid
+            left.addWidget(grid)
+            frame_note = QLabel("", self)
+            frame_note.setStyleSheet("color: #A1A7B0; font-size: 12px;")
+            self._refs["frame_note"] = frame_note
+            left.addWidget(frame_note)
+            body.addLayout(left, 0)
+
+            right = QVBoxLayout()
+            hint = QLabel(
+                self._t("desktop.zonesEmpty")
+                if not self._zones
+                else self._t("devices.detailZonesHint"),
+                self,
+            )
+            hint.setWordWrap(True)
+            hint.setStyleSheet("color: #A1A7B0; font-size: 12px;")
+            self._refs["hint"] = hint
+            right.addWidget(hint)
+            zone_list = QListWidget(self)
+            zone_list.itemSelectionChanged.connect(self._on_selection_changed)
+            self._refs["list"] = zone_list
+            right.addWidget(zone_list, 1)
+            name_row = QHBoxLayout()
+            name_label = QLabel(self._t("devices.detailName"), self)
+            name_row.addWidget(name_label)
+            name_input = QLineEdit("", self)
+            name_input.textChanged.connect(self._on_name_changed)
+            self._refs["name_input"] = name_input
+            name_row.addWidget(name_input, 1)
+            right.addLayout(name_row)
+            btn_row = QHBoxLayout()
+            add_btn = QPushButton(self._t("desktop.zonesAdd"), self)
+            add_btn.clicked.connect(self._add_zone)
+            self._refs["add_btn"] = add_btn
+            btn_row.addWidget(add_btn)
+            del_btn = QPushButton(self._t("desktop.zonesDelete"), self)
+            del_btn.clicked.connect(self._delete_zone)
+            self._refs["del_btn"] = del_btn
+            btn_row.addWidget(del_btn)
+            btn_row.addStretch(1)
+            right.addLayout(btn_row)
+            body.addLayout(right, 1)
+            layout.addLayout(body, 1)
+
+            action_row = QHBoxLayout()
+            cancel_btn = QPushButton(self._t("common.cancel"), self)
+            cancel_btn.clicked.connect(self.reject)
+            self._refs["cancel_btn"] = cancel_btn
+            action_row.addWidget(cancel_btn)
+            action_row.addStretch(1)
+            save_btn = QPushButton(self._t("common.save"), self)
+            save_btn.clicked.connect(self._save)
+            self._refs["save_btn"] = save_btn
+            action_row.addWidget(save_btn)
+            layout.addLayout(action_row)
+            layout.addWidget(status_label)
+
+        # ---- 模型同步 --------------------------------------------------
+        def _zone_label(self, z: Any) -> str:
+            if isinstance(z, dict):
+                name = z.get("name") or z.get("id") or self._t("common.dash")
+                cells = (
+                    z.get("cells") if isinstance(z.get("cells"), list) else []
+                )
+                return (
+                    f"{name} · {self._t('devices.zoneCells', {'n': len(cells)})}"
+                )
+            return json.dumps(z, ensure_ascii=False)[:80]
+
+        @staticmethod
+        def _row_cell_set(z: dict[str, Any]) -> set[int]:
+            """dict 行的成员格集合（唯一真值源是 z["cells"]，无并行状态）。"""
+            cells = z.get("cells")
+            if not isinstance(cells, list):
+                return set()
+            return {
+                c for c in cells if isinstance(c, int) and not isinstance(c, bool)
+            }
+
+        def _member_map(self) -> dict[int, set[int]]:
+            return {
+                i: self._row_cell_set(z)
+                for i, z in enumerate(self._zones)
+                if isinstance(z, dict)
+            }
+
+        def _dict_row_selected(self) -> tuple[int, dict[str, Any]] | None:
+            if self._selected is None:
+                return None
+            if not (0 <= self._selected < len(self._zones)):
+                return None
+            z = self._zones[self._selected]
+            if not isinstance(z, dict):
+                return None
+            return self._selected, z
+
+        def _refresh_cells_view(self) -> None:
+            """圈选/改名后同步画布与列表行文本（不动选中与输入框）。"""
+            grid = self._refs.get("grid")
+            if grid is not None:
+                grid.set_state(self._member_map(), self._selected)
+                grid.update()
+            lst = self._refs.get("list")
+            if (
+                lst is not None
+                and self._selected is not None
+                and 0 <= self._selected < lst.count()
+            ):
+                item = lst.item(self._selected)
+                if item is not None:
+                    self._syncing = True
+                    try:
+                        item.setText(
+                            self._zone_label(self._zones[self._selected])
+                        )
+                    finally:
+                        self._syncing = False
+
+        def _refresh_list(self, select: int | None) -> None:
+            lst = self._refs.get("list")
+            if lst is None:
+                self._selected = None
+                return
+            target = -1
+            if select is not None and 0 <= select < len(self._zones):
+                target = select
+            self._syncing = True
+            try:
+                lst.clear()
+                for z in self._zones:
+                    lst.addItem(self._zone_label(z))
+                hint = self._refs.get("hint")
+                if hint is not None:
+                    hint.setText(
+                        self._t("desktop.zonesEmpty")
+                        if not self._zones
+                        else self._t("devices.detailZonesHint")
+                    )
+                lst.setCurrentRow(target)
+            finally:
+                self._syncing = False
+            self._selected = target if target >= 0 else None
+            self._sync_selection_side()
+
+        def _sync_selection_side(self) -> None:
+            """把当前选中行同步到输入框与画布（列表信号已由 _syncing 抑制）。"""
+            name_input = self._refs.get("name_input")
+            found = self._dict_row_selected()
+            self._syncing = True
+            try:
+                if name_input is not None:
+                    name_input.setText(
+                        str(found[1].get("name") or "")
+                        if found is not None
+                        else ""
+                    )
+                    name_input.setEnabled(found is not None)
+            finally:
+                self._syncing = False
+            grid = self._refs.get("grid")
+            if grid is not None:
+                grid.set_state(self._member_map(), self._selected)
+                grid.update()
+
+        # ---- 槽 --------------------------------------------------------
+        def _on_selection_changed(self) -> None:
+            if self._syncing or not self._editable:
+                return
+            lst = self._refs.get("list")
+            if lst is None:
+                return
+            row = lst.currentRow()
+            self._selected = row if 0 <= row < len(self._zones) else None
+            self._sync_selection_side()
+
+        def _on_name_changed(self, text: str) -> None:
+            if self._syncing or not self._editable:
+                return
+            found = self._dict_row_selected()
+            if found is None:
+                return
+            idx, z = found
+            z["name"] = str(text)
+            # 改名实时反映到列表行（不重建列表，避免打断输入）。
+            lst = self._refs.get("list")
+            item = lst.item(idx) if lst is not None else None
+            if item is not None:
+                self._syncing = True
+                try:
+                    item.setText(self._zone_label(z))
+                finally:
+                    self._syncing = False
+
+        def _toggle_cell(self, idx: int) -> None:
+            """格子归属切换核心（点/拖与单测共用）：加入/移出当前选中区域。"""
+            if not self._editable:
+                return
+            found = self._dict_row_selected()
+            if found is None:
+                return  # 未选中区域不动作（先新增/选中再圈选）。
+            _, z = found
+            cells = self._row_cell_set(z)
+            if idx in cells:
+                cells.discard(idx)
+            else:
+                cells.add(int(idx))
+            z["cells"] = sorted(cells)
+            self._refresh_cells_view()
+
+        def _add_zone(self) -> None:
+            if not self._editable:
+                return
+            taken = {
+                z.get("id")
+                for z in self._zones
+                if isinstance(z, dict) and isinstance(z.get("id"), str)
+            }
+            n = 1
+            while f"{ZONES_NEW_ID_PREFIX}{n}" in taken:
+                n += 1
+            new_id = f"{ZONES_NEW_ID_PREFIX}{n}"
+            self._zones.append({"id": new_id, "name": new_id, "cells": []})
+            self._refresh_list(select=len(self._zones) - 1)
+
+        def _delete_zone(self) -> None:
+            if not self._editable:
+                return
+            if self._selected is None or not (
+                0 <= self._selected < len(self._zones)
+            ):
+                return
+            del self._zones[self._selected]
+            self._refresh_list(
+                select=min(self._selected, len(self._zones) - 1)
+                if self._zones
+                else None
+            )
+
+        # ---- 保存 ------------------------------------------------------
+        def build_payload(self) -> list[Any]:
+            """整份提交的 zones 列表：dict 行仅替换 cells，其余键原样保留。"""
+            payload: list[Any] = []
+            for z in self._zones:
+                if isinstance(z, dict):
+                    out = dict(z)
+                    out["cells"] = sorted(self._row_cell_set(z))
+                    payload.append(out)
+                else:
+                    payload.append(z)
+            return payload
+
+        def _save(self) -> None:
+            if not self._editable:
+                return
+            payload = self.build_payload()
+            expected = self._snapshot_revision
+            status, data = self._api.save_zones(
+                self._camera_id, payload, expected_revision=expected
+            )
+            status_label = self._refs.get("status")
+            if status == 200 and isinstance(data, dict) and data.get("ok") is True:
+                self.was_saved = True
+                if self._snapshot_runtime == "restart_required":
+                    # 以打开对话框时的快照为准：对话框内提示重启生效，
+                    # 保持打开由用户关闭（不静默关闭、不假装已生效）。
+                    if status_label is not None:
+                        status_label.setText(
+                            self._t("settings.restartRequired")
+                        )
+                else:
+                    if status_label is not None:
+                        status_label.setText(self._t("devices.detailSaved"))
+                    self.accept()
+            else:
+                # 400/503（含网络 0/None）：显示服务器 error 原码，保留
+                # 未保存编辑不关闭。
+                error = (
+                    str(data.get("error"))
+                    if isinstance(data, dict) and data.get("error")
+                    else f"HTTP {status}"
+                )
+                if status_label is not None:
+                    status_label.setText(
+                        self._t("desktop.zonesSaveFail") + error
+                    )
+
     class DevicesPage(QWidget):
         """设备页：计数行 + 4 列卡片网格 + 详情/添加向导对话框。
 
@@ -4211,10 +5214,13 @@ def _create_devices_page_class():
         online / detector_unavailable / offline / disabled 分开计数；
         卡片 = 画面区（有帧才贴帧，否则如实显示离线/停用/读不到）
         + 名称（状态点 + 未命名标记）+ 状态行 + 检测故障注记；
-        详情对话框 = 名称/源地址（凭据隐藏）/启用开关/关注区域（本刀只读
-        列表，圈选编辑器为后续刀）/删除（确认后删除）；添加向导 4 步
-        （来源→连接测试→命名→完成）。写入成功后提示「重启分析服务后生效」，
-        不假装已经生效。
+        详情对话框 = 名称/源地址（凭据隐藏）/启用开关/关注区域（只读列表
+        + 「编辑圈选」按钮打开 ZonesEditorDialog）/删除（确认后删除）；
+        添加向导 4 步（来源→连接测试→命名→完成）。写入成功后提示
+        「重启分析服务后生效」（相机热加载第二片：响应 hot_reload=queued
+        时改提示「热加载中…」），不假装已经生效。卡片状态行带
+        runtime_status 时按热加载五态呈现（queued/applying/active/failed
+        +error 原码/restart_required 复用 settings.restartRequired）。
         """
 
         def __init__(self, api, states, parent: QWidget | None = None) -> None:
@@ -4276,7 +5282,27 @@ def _create_devices_page_class():
             self.repaint_cards()
 
         def _camera_meta(self, row: dict[str, Any]) -> str:
-            """镜像 devices.js metaText：状态行文案（含今天事件数/录像中）。"""
+            """镜像 devices.js metaText：状态行文案（含今天事件数/录像中）。
+
+            相机热加载第二片：行带 runtime_status 时优先按热加载状态呈现
+            ——queued/applying/active/failed 用本刀钉值词（failed 接
+            runtime_error 原码，缺原码只显示「接入失败」不造码）；
+            restart_required 复用既有 settings.restartRequired 词条。
+            runtime_status 缺席或不在五值内 → 既有 metaText 逻辑零改动。
+            """
+            hot = row.get("runtime_status")
+            if hot == "queued":
+                return self._t(CAMERA_HOT_STATUS_QUEUED_KEY)
+            if hot == "applying":
+                return self._t(CAMERA_HOT_STATUS_APPLYING_KEY)
+            if hot == "active":
+                return self._t(CAMERA_HOT_STATUS_ACTIVE_KEY)
+            if hot == "failed":
+                error = row.get("runtime_error")
+                failed = self._t(CAMERA_HOT_STATUS_FAILED_KEY)
+                return failed + "：" + str(error) if error else failed
+            if hot == "restart_required":
+                return self._t("settings.restartRequired")
             status = self.states.camera_status_of(row)
             events = row.get("today_events")
             events = self._t("common.dash") if events in (None, "") else str(events)
@@ -4440,18 +5466,14 @@ def _create_devices_page_class():
             zones = self.api.zones(camera_id) or {}
             zone_list = zones.get("zones") if isinstance(zones, dict) else None
             zone_rows = zone_list if isinstance(zone_list, list) else []
-            if zone_rows:
-                zone_text = "\n".join(
-                    str(z.get("name") or z.get("id") or "—")
-                    + f" ({len(z.get('cells') or [])})"
-                    for z in zone_rows
-                    if isinstance(z, dict)
-                )
-            else:
-                zone_text = self._t("devices.detailZonesHint")
-            zones_label = QLabel(zone_text, dialog)
+            zones_label = QLabel(self._zones_list_text(zone_rows), dialog)
             zones_label.setWordWrap(True)
             form.addRow(self._t("devices.detailZones"), zones_label)
+            zones_edit_btn = QPushButton(self._t("desktop.zonesEdit"), dialog)
+            zones_edit_btn.clicked.connect(
+                lambda: self._open_zones_editor(dialog, camera_id, zones_label)
+            )
+            form.addRow("", zones_edit_btn)
             buttons = QHBoxLayout()
             delete_btn = QPushButton(self._t("devices.detailDelete"), dialog)
             delete_btn.clicked.connect(
@@ -4468,6 +5490,35 @@ def _create_devices_page_class():
             buttons.addWidget(save_btn)
             form.addRow(buttons)
             return dialog
+
+        def _zones_list_text(self, zone_rows: list[Any]) -> str:
+            """详情对话框关注区域只读列表文本（有区域逐行「名称 (格数)」）。"""
+            if zone_rows:
+                return "\n".join(
+                    str(z.get("name") or z.get("id") or "—")
+                    + f" ({len(z.get('cells') or [])})"
+                    for z in zone_rows
+                    if isinstance(z, dict)
+                )
+            return self._t("devices.detailZonesHint")
+
+        def _build_zones_editor(self, camera_id: str) -> "ZonesEditorDialog":
+            """构建圈选编辑器对话框（测试直接调用；入口按钮经 _open_zones_editor）。"""
+            return ZonesEditorDialog(self.api, camera_id, self.states, self)
+
+        def _open_zones_editor(
+            self, parent_dialog: QDialog, camera_id: str, zones_label: QLabel
+        ) -> None:
+            """打开圈选编辑器；保存成功关闭后重读一次刷新只读列表（如实回读）。"""
+            editor = self._build_zones_editor(camera_id)
+            editor.exec()
+            if editor.was_saved:
+                zones = self.api.zones(camera_id) or {}
+                zone_list = (
+                    zones.get("zones") if isinstance(zones, dict) else None
+                )
+                zone_rows = zone_list if isinstance(zone_list, list) else []
+                zones_label.setText(self._zones_list_text(zone_rows))
 
         def _save_camera(
             self, dialog: QDialog, camera_id: str, name: str, enabled: bool
@@ -4716,6 +5767,15 @@ def _create_devices_page_class():
                     )
                     if ok:
                         error_label.setText("")
+                        # 相机热加载第二片：完成步提示按响应 hot_reload
+                        # 择词——"queued" → 热加载中提示（词表
+                        # desktop.cameraHotQueued）；其余（含
+                        # restart_required 与缺席）→ 既有重启生效词条。
+                        done_label.setText(
+                            self._t(CAMERA_HOT_STATUS_QUEUED_KEY)
+                            if data.get("hot_reload") == "queued"
+                            else self._t("settings.restartRequired")
+                        )
                         step["index"] = 4
                         self.reload_rows()
                     else:
@@ -4743,6 +5803,7 @@ def _create_devices_page_class():
                 "name_input": name_input,
                 "test_label": test_label,
                 "error_label": error_label,
+                "done_label": done_label,
             }
             return wizard
 
@@ -4820,7 +5881,10 @@ def _create_settings_page_class():
           （COPY.desktop.reanalyze，同步长调用在工作线程执行，经信号回主
           线程刷新）。节名无 copy.js 键，块标题由运行状态行本身承载信息；
           「运行列表」按钮复用 COPY.common.refresh。
-        - 高级入口本刀不做，不放假入口。
+        - 高级子页入口：设置页底部「分隔线 + 高级 ›」按钮
+          （objectName=SettingsAdvancedBtn，词条 settings.navAdvanced）；
+          点击经 navigate_to_advanced 注入回调切主窗第 7 页（index 6，
+          AdvancedPage），settings 导航保持高亮（子页语义）。
         """
 
         # 重跑完成信号（工作线程 → 主线程；payload 为 (status, data) 元组）
@@ -4843,16 +5907,38 @@ def _create_settings_page_class():
             return _copy_t(self.states.copy, path, vars_dict)
 
         def _build_ui(self) -> None:
-            outer = QHBoxLayout(self)
+            outer = QVBoxLayout(self)
             outer.setContentsMargins(24, 20, 24, 20)
+            body = QHBoxLayout()
             self.section_list = QListWidget(self)
             self.section_list.setFixedWidth(200)
             for key in SECTION_KEYS:
                 self.section_list.addItem(self._t(SECTION_NAV_KEYS[key]))
             self.section_list.currentRowChanged.connect(self._switch_section)
-            outer.addWidget(self.section_list)
+            body.addWidget(self.section_list)
             self.section_stack = QStackedWidget(self)
-            outer.addWidget(self.section_stack, 1)
+            body.addWidget(self.section_stack, 1)
+            outer.addLayout(body, 1)
+
+            # ---- 高级子页入口（设置页底部：分隔线 + 「高级 ›」按钮） ----
+            # 点击经 navigate_to_advanced 注入回调切主窗 content_stack 第 7
+            # 页（index 6）；回调由 MainWindow 装配注入（与
+            # EventsPage.navigate_to_events 同构），未注入时不动作。
+            self.navigate_to_advanced: Callable[[], None] | None = None
+            separator = QFrame(self)
+            separator.setFrameShape(QFrame.Shape.HLine)
+            separator.setStyleSheet("background-color: rgba(255, 255, 255, 0.08);")
+            separator.setFixedHeight(1)
+            outer.addWidget(separator)
+            adv_row = QHBoxLayout()
+            self.advanced_btn = QPushButton(
+                self._t("settings.navAdvanced") + " ›", self
+            )
+            self.advanced_btn.setObjectName("SettingsAdvancedBtn")
+            self.advanced_btn.clicked.connect(self._open_advanced)
+            adv_row.addWidget(self.advanced_btn)
+            adv_row.addStretch(1)
+            outer.addLayout(adv_row)
             self._section_bodies: dict[str, QVBoxLayout] = {}
             self._section_hosts: dict[str, QWidget] = {}
             for key in SECTION_KEYS:
@@ -4902,6 +5988,12 @@ def _create_settings_page_class():
         def _switch_section(self, row: int) -> None:
             if 0 <= row < len(SECTION_KEYS):
                 self.section_stack.setCurrentIndex(row)
+
+        def _open_advanced(self) -> None:
+            """「高级 ›」点击：经 MainWindow 注入回调切高级子页（index 6）。"""
+            navigate = self.navigate_to_advanced
+            if callable(navigate):
+                navigate()
 
         @staticmethod
         def _bytes_label(value: Any) -> str:
@@ -5431,6 +6523,527 @@ def get_settings_page_class():
     return _create_settings_page_class()
 
 
+def _create_advanced_page_class():
+    """延迟导入 PySide6 构建 AdvancedPage（设置高级子页，镜像 pages/advanced.js）。
+
+    首刀范围（四节，上下 QScrollArea 内依次，每节一张 DetailBlock 同款卡）：
+    - 运行状态（advanced.statusTitle）：客户端 uptime（页面打开时刻起算，
+      如实「已运行 X」，不冒充服务端进程 uptime）+ /api/health 要点
+      （DesktopApi.health 原样 (status, payload)，失败优先响应体 error 原码、
+      否则 HTTP 状态码，缺键「未测」，不造数据）；
+    - 处理流程（advanced.pipelineTitle）：L1–L4 阶段展示（advanced.stage*
+      词条）；首刀无逐阶段计量数据，逐项如实「未测」（common.notMeasured），
+      不造假状态；
+    - 模型（advanced.modelsTitle）：DesktopApi.models 原样透传；models 列表
+      逐行「名称 · 状态」（installed=true→advanced.capabilityOk、false→
+      advanced.capabilityMissing、键缺失→未测，与 pages/advanced.js 措辞
+      一致）；503 {"error": "models_unavailable"} 或失败原码展示；列表空/
+      缺失如实 advanced.modelsEmpty；
+    - 能力清单（advanced.capabilitiesTitle）：DesktopApi.capabilities 原样
+      透传（probe dict，结构以实测为准）：summary 计数行（键缺失以
+      common.dash 占位不造数）+ items 逐行「标题 · 状态 · 原因 · 办法」，
+      状态三键映射 advanced.capability*，未识别状态码直显原码，status 键
+      缺失「未测」，reason/how 键缺失整段跳过不造；items 空/缺失如实
+      common.noData。
+    - 「刷新」（common.refresh）重拉四节；各节独立 try/容错显示，一节
+      端点失败不影响其余节。
+    - 二刀（2026-12-12）补三节：任务记录（health.runtime.understanding/
+      maintenance 键在才有行，全缺 tasksEmpty）、操作记录（/api/audit?limit=50
+      行渲染 result·action·t_audit，空 auditEmpty）、旧版数据（三 legacy
+      GET 计数卡，失败原码或 common.unavailable）。仍未做（登记）：调试信息
+      节（需跨页事件上下文导航机制）、状态胶囊「运行详情」弹层、Ctrl+Shift+D。
+    """
+
+    # 每节一张卡：DetailBlock 同款视觉（背景/边框/圆角/内边距）。
+    card_style = (
+        "background-color: #1B1F25; "
+        "border: 1px solid rgba(255, 255, 255, 0.08); "
+        "border-radius: 6px; padding: 10px 12px;"
+    )
+    # 处理流程四阶段（词条 advanced.stage*；与 pages/advanced.js 同序）。
+    pipeline_stages = (
+        ("stageL1Code", "stageL1Name", "stageL1Hint"),
+        ("stageL2Code", "stageL2Name", "stageL2Hint"),
+        ("stageL3Code", "stageL3Name", "stageL3Hint"),
+        ("stageL4Code", "stageL4Name", "stageL4Hint"),
+    )
+    # 能力清单 summary 计数三键 → 词表标签（与 pages/advanced.js 同映射）。
+    capability_status_keys = (
+        ("available", "capabilityOk"),
+        ("requires", "capabilityNeedsConfig"),
+        ("unavailable", "capabilityMissing"),
+    )
+    section_defs = (
+        ("status", "advanced.statusTitle"),
+        ("pipeline", "advanced.pipelineTitle"),
+        ("models", "advanced.modelsTitle"),
+        ("capabilities", "advanced.capabilitiesTitle"),
+        ("tasks", "advanced.tasksTitle"),
+        ("audit", "advanced.auditTitle"),
+        ("legacy", "advanced.legacyTitle"),
+        ("debug", "advanced.debugTitle"),
+    )
+
+    from PySide6.QtWidgets import (
+        QFrame,
+        QHBoxLayout,
+        QLabel,
+        QPushButton,
+        QScrollArea,
+        QVBoxLayout,
+        QWidget,
+    )
+
+    class AdvancedPage(QWidget):
+        """设置高级子页：左上「‹ 返回设置」+ 刷新 + 四节卡片（见外层 docstring）。"""
+
+        def __init__(
+            self, api, states, parent: QWidget | None = None
+        ) -> None:
+            super().__init__(parent)
+            self.api = api
+            self.states = states
+            # MainWindow 装配注入：「‹ 返回设置」→ 切回设置页（index 5）。
+            self.navigate_back: Callable[[], None] | None = None
+            # 客户端 uptime 起点：每次进入本页（open_page）重置。
+            self._opened_monotonic: float | None = None
+            # 调试事件：仅经 open_page_for_debug 显式设置（快照语义）。
+            self._debug_event_id: str | None = None
+            self._build_ui()
+
+        def _t(self, path: str, vars_dict: dict[str, Any] | None = None) -> str:
+            return _copy_t(self.states.copy, path, vars_dict)
+
+        def _build_ui(self) -> None:
+            outer = QVBoxLayout(self)
+            outer.setContentsMargins(24, 20, 24, 20)
+            outer.setSpacing(10)
+
+            top_row = QHBoxLayout()
+            self.back_btn = QPushButton(
+                "‹ " + self._t("desktop.advancedBack"), self
+            )
+            self.back_btn.setObjectName("AdvancedBackBtn")
+            self.back_btn.clicked.connect(self._go_back)
+            top_row.addWidget(self.back_btn)
+            top_row.addStretch(1)
+            self.refresh_btn = QPushButton(self._t("common.refresh"), self)
+            self.refresh_btn.setObjectName("AdvancedRefreshBtn")
+            self.refresh_btn.clicked.connect(self.refresh_all)
+            top_row.addWidget(self.refresh_btn)
+            outer.addLayout(top_row)
+
+            scroll = QScrollArea(self)
+            scroll.setWidgetResizable(True)
+            scroll.setFrameShape(QFrame.Shape.NoFrame)
+            host = QWidget(scroll)
+            self._cards_layout = QVBoxLayout(host)
+            self._cards_layout.setContentsMargins(0, 0, 0, 0)
+            self._cards_layout.setSpacing(10)
+            scroll.setWidget(host)
+            outer.addWidget(scroll, 1)
+
+            self._section_bodies: dict[str, QLabel] = {}
+            for key, title_key in section_defs:
+                card = QFrame(host)
+                card.setStyleSheet(card_style)
+                card_layout = QVBoxLayout(card)
+                card_layout.setContentsMargins(0, 0, 0, 0)
+                title = QLabel(self._t(title_key), card)
+                title.setStyleSheet("font-size: 15px; font-weight: 600;")
+                card_layout.addWidget(title)
+                body_label = QLabel("", card)
+                body_label.setWordWrap(True)
+                card_layout.addWidget(body_label, 1)
+                self._cards_layout.addWidget(card)
+                self._section_bodies[key] = body_label
+            self._cards_layout.addStretch(1)
+
+        # ---- 导航 ------------------------------------------------------------
+
+        def open_page(self) -> None:
+            """进入本页：重置客户端 uptime 起点并重拉四节。"""
+            self._opened_monotonic = time.monotonic()
+            self.refresh_all()
+
+        def _go_back(self) -> None:
+            navigate = self.navigate_back
+            if callable(navigate):
+                navigate()
+
+        def refresh_all(self) -> None:
+            """重拉四节；各节独立容错，单节异常不拖垮其余节。"""
+            for key, loader in (
+                ("status", self._render_status),
+                ("pipeline", self._render_pipeline),
+                ("models", self._render_models),
+                ("capabilities", self._render_capabilities),
+                ("tasks", self._render_tasks),
+                ("audit", self._render_audit),
+                ("legacy", self._render_legacy),
+                ("debug", self._render_debug),
+            ):
+                try:
+                    loader()
+                except Exception:  # noqa: BLE001
+                    self._section_bodies[key].setText(
+                        self._t("common.notMeasured")
+                    )
+
+        # ---- 渲染 ------------------------------------------------------------
+
+        def _failure_line(self, status: int, data: Any) -> str:
+            """端点失败如实展示：优先响应体 error 原码，否则 HTTP 状态码。"""
+            if isinstance(data, dict) and data.get("error"):
+                return str(data["error"])
+            return f"HTTP {status}"
+
+        @staticmethod
+        def _health_queued(data: dict[str, Any]) -> int | None:
+            """取 /api/health runtime.understanding.queued 计数；缺键/非数不造。"""
+            runtime = data.get("runtime")
+            if not isinstance(runtime, dict):
+                return None
+            understanding = runtime.get("understanding")
+            if not isinstance(understanding, dict):
+                return None
+            queued = understanding.get("queued")
+            if isinstance(queued, bool) or not isinstance(queued, (int, float)):
+                return None
+            return int(queued)
+
+        def _render_status(self) -> None:
+            """运行状态：客户端 uptime + /api/health 要点（失败原样透出）。"""
+            lines: list[str] = []
+            if self._opened_monotonic is None:
+                self._opened_monotonic = time.monotonic()
+            elapsed = max(0.0, time.monotonic() - self._opened_monotonic)
+            lines.append(
+                self._t("advanced.kpiUptime")
+                + " "
+                + self._t(
+                    "common.durationHM",
+                    {"h": int(elapsed // 3600), "m": int((elapsed % 3600) // 60)},
+                )
+            )
+            try:
+                status, data = self.api.health()
+            except Exception:  # noqa: BLE001
+                status, data = 0, None
+            not_measured = self._t("common.notMeasured")
+            if status == 200 and isinstance(data, dict):
+                count = data.get("count")
+                if isinstance(count, int) and not isinstance(count, bool):
+                    lines.append(self._t("common.camerasCount", {"n": count}))
+                else:
+                    lines.append(not_measured)
+                queued = self._health_queued(data)
+                lines.append(
+                    self._t("advanced.kpiQueue")
+                    + " "
+                    + (str(queued) if queued is not None else not_measured)
+                )
+                recording = data.get("recording")
+                if isinstance(recording, list):
+                    # 「内部字段名只在高级页出现」（copy.js 头注）：无授权
+                    # 标签词条时以字段名原样承载计数，不造中文标签。
+                    lines.append(f"recording: {len(recording)}")
+                else:
+                    lines.append(not_measured)
+            else:
+                lines.append(self._failure_line(status, data))
+                lines.append(not_measured)
+            self._section_bodies["status"].setText("\n".join(lines))
+
+        def _render_pipeline(self) -> None:
+            """处理流程四阶段展示；首刀无逐阶段计量，逐项如实「未测」。"""
+            not_measured = self._t("common.notMeasured")
+            lines = [self._t("advanced.pipelineMeta")]
+            for code_key, name_key, hint_key in pipeline_stages:
+                lines.append(
+                    " · ".join(
+                        (
+                            self._t(f"advanced.{code_key}"),
+                            self._t(f"advanced.{name_key}"),
+                            self._t(f"advanced.{hint_key}"),
+                            not_measured,
+                        )
+                    )
+                )
+            self._section_bodies["pipeline"].setText("\n".join(lines))
+
+        def _render_models(self) -> None:
+            """模型表：models 逐行「名称 · 状态」；失败/缺键不造数据。"""
+            try:
+                status, data = self.api.models()
+            except Exception:  # noqa: BLE001
+                status, data = 0, None
+            if status != 200 or not isinstance(data, dict):
+                self._section_bodies["models"].setText(
+                    self._failure_line(status, data)
+                )
+                return
+            not_measured = self._t("common.notMeasured")
+            dash = self._t("common.dash")
+            raw_models = data.get("models")
+            rows: list[str] = []
+            if isinstance(raw_models, list):
+                for row in raw_models:
+                    if not isinstance(row, dict):
+                        continue
+                    name = row.get("name")
+                    name_text = (
+                        name
+                        if isinstance(name, str) and name
+                        else dash
+                    )
+                    installed = row.get("installed")
+                    if installed is True:
+                        state_text = self._t("advanced.capabilityOk")
+                    elif installed is False:
+                        state_text = self._t("advanced.capabilityMissing")
+                    else:
+                        # installed 键缺失：不造状态
+                        state_text = not_measured
+                    rows.append(f"{name_text} · {state_text}")
+            if not rows:
+                # models 键缺失或列表为空：如实空态，不造行
+                self._section_bodies["models"].setText(
+                    self._t("advanced.modelsEmpty")
+                )
+                return
+            self._section_bodies["models"].setText("\n".join(rows))
+
+        def _render_capabilities(self) -> None:
+            """能力清单：summary 计数 + items 逐行；键缺失不造数据。"""
+            try:
+                status, data = self.api.capabilities()
+            except Exception:  # noqa: BLE001
+                status, data = 0, None
+            if status != 200 or not isinstance(data, dict):
+                self._section_bodies["capabilities"].setText(
+                    self._failure_line(status, data)
+                )
+                return
+            not_measured = self._t("common.notMeasured")
+            dash = self._t("common.dash")
+            lines: list[str] = []
+            summary = data.get("summary")
+            if isinstance(summary, dict):
+                tags: list[str] = []
+                for status_code, label_key in capability_status_keys:
+                    value = summary.get(status_code)
+                    if isinstance(value, int) and not isinstance(value, bool):
+                        tags.append(f"{self._t(f'advanced.{label_key}')} {value}")
+                    else:
+                        tags.append(
+                            f"{self._t(f'advanced.{label_key}')} {dash}"
+                        )
+                lines.append(" · ".join(tags))
+            raw_items = data.get("items")
+            items = (
+                [row for row in raw_items if isinstance(row, dict)]
+                if isinstance(raw_items, list)
+                else []
+            )
+            for row in items:
+                title = row.get("title")
+                title_text = (
+                    title if isinstance(title, str) and title else dash
+                )
+                item_status = row.get("status")
+                if item_status == "available":
+                    state_text = self._t("advanced.capabilityOk")
+                elif item_status == "unavailable":
+                    state_text = self._t("advanced.capabilityMissing")
+                elif item_status == "requires":
+                    state_text = self._t("advanced.capabilityNeedsConfig")
+                elif isinstance(item_status, str) and item_status:
+                    # 未识别状态码如实直显，不进映射
+                    state_text = item_status
+                else:
+                    # status 键缺失：不造状态
+                    state_text = not_measured
+                line = f"{title_text} · {state_text}"
+                reason = row.get("reason")
+                if isinstance(reason, str) and reason:
+                    line += f" · {reason}"
+                how = row.get("how")
+                if isinstance(how, str) and how:
+                    line += f" · {how}"
+                lines.append(line)
+            if not lines:
+                # summary 与 items 都缺失/为空：如实空态，不造行
+                lines.append(self._t("common.noData"))
+            self._section_bodies["capabilities"].setText("\n".join(lines))
+
+        def _render_tasks(self) -> None:
+            """任务记录：health.runtime.understanding/maintenance 键在才有行。"""
+            body = self._section_bodies["tasks"]
+            try:
+                status, data = self.api.health()
+            except Exception:  # noqa: BLE001
+                status, data = 0, None
+            if status != 200 or not isinstance(data, dict):
+                body.setText(self._failure_line(status, data))
+                return
+            runtime = data.get("runtime")
+            if not isinstance(runtime, dict):
+                body.setText(self._t("advanced.tasksEmpty"))
+                return
+            rows: list[str] = []
+            understanding = runtime.get("understanding")
+            if isinstance(understanding, dict) and (
+                understanding.get("queued") is not None
+            ):
+                rows.append(
+                    self._t("advanced.kpiQueue")
+                    + " "
+                    + self._t(
+                        "queue.summary",
+                        {
+                            "waiting": understanding.get("queued") or 0,
+                            "running": 1 if understanding.get("running") else 0,
+                            "failed": understanding.get("failed") or 0,
+                        },
+                    )
+                )
+            maintenance = runtime.get("maintenance")
+            if isinstance(maintenance, dict) and (
+                maintenance.get("runs") is not None
+            ):
+                rows.append(
+                    self._t("advanced.navTasks")
+                    + " "
+                    + self._t(
+                        "advancedExtra.maintenance",
+                        {
+                            "runs": maintenance.get("runs") or 0,
+                            "segments": maintenance.get("segments_removed")
+                            or 0,
+                            "events": maintenance.get("events_removed") or 0,
+                        },
+                    )
+                )
+            if not rows:
+                body.setText(self._t("advanced.tasksEmpty"))
+                return
+            body.setText("\n".join(rows))
+
+        def _render_audit(self) -> None:
+            """操作记录：/api/audit 最近 50 条（result · action · t_audit）。"""
+            body = self._section_bodies["audit"]
+            try:
+                status, data = self.api.audit(limit=50)
+            except Exception:  # noqa: BLE001
+                status, data = 0, None
+            if status != 200 or not isinstance(data, dict):
+                body.setText(self._failure_line(status, data))
+                return
+            entries = data.get("entries")
+            if not isinstance(entries, list) or not entries:
+                body.setText(self._t("advanced.auditEmpty"))
+                return
+            lines: list[str] = []
+            for entry in entries[:50]:
+                if not isinstance(entry, dict):
+                    continue
+                lines.append(
+                    " · ".join(
+                        str(entry.get(key))
+                        for key in ("result", "action", "t_audit")
+                        if entry.get(key) is not None
+                    )
+                )
+            if not lines:
+                body.setText(self._t("advanced.auditEmpty"))
+                return
+            body.setText("\n".join(lines))
+
+        def open_page_for_debug(self, event_id: str) -> None:
+            """事件详情「在高级页调试」入口：设置调试事件并拉全节。
+
+            调试节为显式动作进入的快照语义（与 web URL 参数一致）：事件
+            切换后调试节不自动跟随，再次点按钮才更新；其余七节照常重拉
+            （从事件页直接落入本页时其余节尚未拉取，不能留空页）。
+            """
+            self._debug_event_id = str(event_id)
+            self.refresh_all()
+
+        def _render_debug(self) -> None:
+            """调试信息：事件详情原始载荷 JSON 展开；无事件 → debugEmpty。"""
+            body = self._section_bodies["debug"]
+            eid = getattr(self, "_debug_event_id", None)
+            if not eid:
+                body.setText(self._t("advanced.debugEmpty"))
+                return
+            try:
+                detail = self.api.event_detail(eid)
+            except Exception:  # noqa: BLE001
+                detail = None
+            if not isinstance(detail, dict) or not detail:
+                body.setText(self._t("advanced.debugEmpty"))
+                return
+            body.setText(
+                self._t("advanced.debugEventLabel")
+                + " "
+                + eid
+                + "\n"
+                + json.dumps(detail, ensure_ascii=False, indent=2,
+                             default=str)
+            )
+
+        def _render_legacy(self) -> None:
+            """旧版数据：三计数卡行；失败/无旧库 → common.unavailable 原样。"""
+            body = self._section_bodies["legacy"]
+            lines: list[str] = []
+            for label_key, loader, list_key in (
+                ("advanced.legacyReview", self.api.legacy_review,
+                 "segments"),
+                ("advanced.legacyPatterns", self.api.legacy_patterns,
+                 "patterns"),
+                ("advanced.legacyEvents", self.api.legacy_events, "events"),
+            ):
+                count: str | None = None
+                try:
+                    status, data = loader()
+                except Exception:  # noqa: BLE001
+                    status, data = 0, None
+                if status == 200 and isinstance(data, dict):
+                    raw = data.get(list_key) if list_key else data
+                    if isinstance(raw, list):
+                        count = str(len(raw))
+                    elif isinstance(data.get("count"), int):
+                        count = str(data["count"])
+                    elif isinstance(data, dict):
+                        count = None
+                if count is None:
+                    # 失败优先取响应体 error 原码（200 但 body 带 error 亦是
+                    # 失败语义）；真 200 无数（无旧库空体）才用通用「暂时读不到」。
+                    has_error = isinstance(data, dict) and bool(
+                        data.get("error")
+                    )
+                    lines.append(
+                        self._t(label_key)
+                        + " · "
+                        + (
+                            self._failure_line(status, data)
+                            if has_error or status != 200
+                            else self._t("common.unavailable")
+                        )
+                    )
+                else:
+                    lines.append(f"{self._t(label_key)} · {count}")
+            body.setText("\n".join(lines))
+
+    return AdvancedPage
+
+
+def get_advanced_page_class():
+    """延迟导入 PySide6 并返回 AdvancedPage 类。"""
+    return _create_advanced_page_class()
+
+
 def _create_main_window_class():
     global _MAIN_WINDOW_CLASS
     if _MAIN_WINDOW_CLASS is not None:
@@ -5499,6 +7112,7 @@ def _create_main_window_class():
             self._auto_refresh = bool(auto_refresh)
             self._refresh_lock = threading.Lock()
             self._refreshing = False
+            self._attention_rows: list[dict[str, Any]] = []
             self._signals = _RefreshSignals(self)
             self._signals.updated.connect(self._apply_snapshot)
 
@@ -5573,6 +7187,23 @@ def _create_main_window_class():
                     background-color: rgba(61, 139, 253, 0.14);
                     color: #6AABFF;
                     border-color: #3D8BFD;
+                }
+                QPushButton#BellBtn {
+                    background-color: #1B1F25;
+                    color: #A1A7B0;
+                    border: 1px solid rgba(255, 255, 255, 0.10);
+                    border-radius: 4px;
+                    padding: 4px 10px;
+                    font-size: 12px;
+                }
+                QPushButton#BellBtn[has_attention="true"] {
+                    background-color: rgba(240, 82, 79, 0.14);
+                    color: #F0524F;
+                    border-color: rgba(240, 82, 79, 0.55);
+                    font-weight: bold;
+                }
+                QPushButton#BellBtn:disabled {
+                    color: #6B727C;
                 }
                 QComboBox, QDateEdit {
                     background-color: #1B1F25;
@@ -5668,6 +7299,17 @@ def _create_main_window_class():
 
             top_layout.addStretch(1)
 
+            # 顶栏铃铛（需要关注入口）：计数=len(attention)，0 时禁用（灰）；
+            # 点击切事件页并直达最新需要关注事件（与首页时间线行点击同构）。
+            self.bell_btn = QPushButton(self._t("desktop.bellTip"), self.topbar)
+            self.bell_btn.setObjectName("BellBtn")
+            self.bell_btn.setToolTip(self._t("desktop.bellTip"))
+            self.bell_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            self.bell_btn.setEnabled(False)
+            self.bell_btn.setProperty("has_attention", "false")
+            self.bell_btn.clicked.connect(self._open_attention)
+            top_layout.addWidget(self.bell_btn)
+
             self.clock_label = QLabel("", self.topbar)
             self.clock_label.setStyleSheet("color: #A1A7B0; font-size: 13px;")
             top_layout.addWidget(self.clock_label)
@@ -5675,7 +7317,7 @@ def _create_main_window_class():
             right_layout.addWidget(self.topbar)
 
             # 内容区 QStackedWidget：0=首页，1=非就绪屏，2=事件页，3=回放页，
-            # 4=设备页，5=设置页
+            # 4=设备页，5=设置页，6=高级子页（设置页子页，非导航项）
             self.content_stack = QStackedWidget(right)
             self.home_page = self._build_home_page()
             self.not_ready_page = self._build_not_ready_page()
@@ -5687,12 +7329,16 @@ def _create_main_window_class():
             self.settings_page = get_settings_page_class()(
                 self.api, self.states, self.content_stack
             )
+            self.advanced_page = get_advanced_page_class()(
+                self.api, self.states, self.content_stack
+            )
             self.content_stack.addWidget(self.home_page)
             self.content_stack.addWidget(self.not_ready_page)
             self.content_stack.addWidget(self.events_page)
             self.content_stack.addWidget(self.playback_page)
             self.content_stack.addWidget(self.devices_page)
             self.content_stack.addWidget(self.settings_page)
+            self.content_stack.addWidget(self.advanced_page)
             self.content_stack.setCurrentIndex(0)
 
             # 事件详情「在回放中查看」→ 切回放页、日期设为事件日并定位当日秒位
@@ -5700,6 +7346,15 @@ def _create_main_window_class():
             # 首页「最近事件」行点击 → 切事件页（回调属性由 EventsPage 承载，
             # 装配注入，与 request_open_in_playback 同构）
             self.events_page.navigate_to_events = lambda: self._switch_nav("events")
+            # 设置页「高级 ›」→ 高级子页；高级页「‹ 返回设置」→ 设置页
+            # （同为装配注入回调，settings 导航项保持高亮：子页语义）
+            self.settings_page.navigate_to_advanced = self._open_advanced
+            self.advanced_page.navigate_back = self._close_advanced
+            # 事件详情「在高级页调试」→ 切高级子页并定位调试节
+            # （与 request_open_in_playback 注入点同构）。
+            self.events_page.request_debug_in_advanced = (
+                self._open_event_debug
+            )
 
             right_layout.addWidget(self.content_stack, 1)
             outer.addWidget(right, 1)
@@ -5730,10 +7385,40 @@ def _create_main_window_class():
             ):
                 self.playback_page.populate_cameras()
                 self.playback_page.load_day()
-            elif key == "devices" and not self.devices_page.has_loaded:
+            elif key == "devices":
+                # 每次导航都重拉（相机热加载状态演进可见；首载语义由
+                # has_loaded 保留给旧调用方）。
                 self.devices_page.reload_rows()
             elif key == "settings" and not self.settings_page.has_loaded:
                 self.settings_page.load_settings()
+
+        def _open_advanced(self) -> None:
+            """设置页「高级 ›」→ 高级子页（栈 index 6）。
+
+            子页语义：不新增导航项，settings 导航按钮保持高亮；进入时经
+            AdvancedPage.open_page 重置客户端 uptime 起点并重拉四节。
+            """
+            self._active_nav = "settings"
+            for k, btn in self.nav_buttons.items():
+                btn.setProperty("active", "true" if k == "settings" else "false")
+                btn.style().unpolish(btn)
+                btn.style().polish(btn)
+            self.content_stack.setCurrentIndex(6)
+            self.advanced_page.open_page()
+
+        def _close_advanced(self) -> None:
+            """高级页「‹ 返回设置」→ 切回设置页（栈 index 5）。"""
+            self.content_stack.setCurrentIndex(5)
+
+        def _open_event_debug(self, event_id: str) -> None:
+            """「在高级页调试」：切高级子页并定位调试节（快照语义）。"""
+            self._active_nav = "settings"
+            for k, btn in self.nav_buttons.items():
+                btn.setProperty("active", "true" if k == "settings" else "false")
+                btn.style().unpolish(btn)
+                btn.style().polish(btn)
+            self.content_stack.setCurrentIndex(6)
+            self.advanced_page.open_page_for_debug(event_id)
 
         def _open_recent_event(self, event_id: str) -> None:
             """首页「最近事件」行点击：切事件页并定位选中该事件。
@@ -5751,6 +7436,46 @@ def _create_main_window_class():
                 self.events_page.populate_cameras()
                 self.events_page.load_events(reset=True)
             self.events_page.focus_event(event_id)
+
+        def _update_bell(self, att: list[dict[str, Any]]) -> None:
+            """顶栏铃铛计数更新：0 条禁用（灰），>0 可用红调显示「需要关注 N」。
+
+            计数=len(rows)（worker 拉 limit=20；服务器上限 20——显示 20 即
+            20+，工具提示如实注明，不伪造精确总数）。
+            """
+            n = len(att or [])
+            self.bell_btn.setText(
+                "%s %d" % (self._t("desktop.bellTip"), n) if n else self._t("desktop.bellTip")
+            )
+            self.bell_btn.setEnabled(n > 0)
+            self.bell_btn.setProperty("has_attention", "true" if n else "false")
+            self.bell_btn.style().unpolish(self.bell_btn)
+            self.bell_btn.style().polish(self.bell_btn)
+            self.bell_btn.setToolTip(
+                self._t("desktop.bellTip")
+                + ("（最多显示 20，完整清单见首页需要关注）" if n >= 20 else "")
+            )
+            self._attention_rows = list(att or [])
+
+        def _open_attention(self) -> None:
+            """铃铛点击：切事件页并直达最新需要关注事件（行选中+详情联动）。
+
+            事件页未就绪（无 rows 或无 attention 行）不动作。多行只直达
+            最新一条（attention[0]），其余经首页需要关注卡可见——诚实边界。
+            """
+            rows = getattr(self, "_attention_rows", None) or []
+            if not rows:
+                return
+            eid = rows[0].get("event_id")
+            if not eid:
+                return
+            navigate = self.events_page.navigate_to_events
+            if navigate is not None:
+                navigate()
+            if not self.events_page.has_loaded:
+                self.events_page.populate_cameras()
+                self.events_page.load_events(reset=True)
+            self.events_page.focus_event(str(eid))
 
         def _open_event_in_playback(
             self, day: str | None, seconds_in_day: int | None = None
@@ -6000,7 +7725,7 @@ def _create_main_window_class():
                     else:
                         cams = self.api.cameras()
                         summary = self.api.today_summary()
-                        att = self.api.attention()
+                        att = self.api.attention(limit=20)
                         # 首页「最近事件」：第一页（最新在前）截前 N 条；
                         # events_page 内部已容错（失败返回空 items），不造数据。
                         recent_events = (
@@ -6081,6 +7806,11 @@ def _create_main_window_class():
             self._render_attention(att)
             self._render_summary(summary)
             self._render_recent_events(snapshot.get("recent_events") or [])
+            self._update_bell(att)
+            if self._active_nav == "devices":
+                # 设备页在场时随快照刷新（相机热加载第二片：热加载状态
+                # queued→active/failed 需在页内可见演进，本页无独立轮询）。
+                self.devices_page.reload_rows()
 
         def _render_cameras(
             self, cams: list[dict[str, Any]], frames: dict[str, bytes]
