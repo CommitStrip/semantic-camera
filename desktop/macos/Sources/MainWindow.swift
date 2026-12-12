@@ -16,16 +16,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
 
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
-        let platformScript = WKUserScript(
-            source: """
-            document.documentElement.setAttribute('data-platform','macos');
-            document.documentElement.setAttribute('data-macos-app','true');
-            try { localStorage.setItem('scam.ui.theme', '\(safeMode)'); } catch (e) {}
-            """,
-            injectionTime: .atDocumentStart,
-            forMainFrameOnly: true
-        )
-        config.userContentController.addUserScript(platformScript)
+        Self.installPlatformScript(config.userContentController, mode: safeMode)
         self.webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 1280, height: 820), configuration: config)
 
         let window = NSWindow(
@@ -50,6 +41,20 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
         loadStatusPage(title: "正在启动值守服务…", detail: "请稍候，本机工作台准备完成后将自动打开。")
     }
 
+    private static func installPlatformScript(_ controller: WKUserContentController, mode: String) {
+        controller.removeAllUserScripts()
+        let script = WKUserScript(
+            source: """
+            document.documentElement.setAttribute('data-platform','macos');
+            document.documentElement.setAttribute('data-macos-app','true');
+            try { localStorage.setItem('scam.ui.theme', '\(mode)'); } catch (e) {}
+            """,
+            injectionTime: .atDocumentStart,
+            forMainFrameOnly: true
+        )
+        controller.addUserScript(script)
+    }
+
     private func applyWindowAppearance(mode: String) {
         switch mode {
         case "dark":
@@ -69,6 +74,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
             return
         }
         UserDefaults.standard.set(mode, forKey: Self.themeDefaultsKey)
+        Self.installPlatformScript(userContentController, mode: mode)
         applyWindowAppearance(mode: mode)
     }
 
