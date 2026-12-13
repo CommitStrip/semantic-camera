@@ -61,14 +61,15 @@ final class BackendSession {
         return process?.isRunning ?? false
     }
 
-    /// 后端被强杀时 macOS 没有 Job Object，随包 ffmpeg 会被 launchd 收养；按随包路径清理。
+    /// 后端被强杀时 macOS 没有 Job Object，随包 ffmpeg 会被 launchd 收养；只清理父进程已是 launchd 的随包 ffmpeg，
+    /// 仍在收尾的旧后台的录像进程不动。
     static func killOrphanedBundledFFmpeg() {
         guard let resources = Bundle.main.resourcePath else { return }
         let ffmpeg = (resources as NSString).appendingPathComponent("backend/_internal/bin/ffmpeg")
         guard FileManager.default.isExecutableFile(atPath: ffmpeg) else { return }
         let pkill = Process()
         pkill.executableURL = URL(fileURLWithPath: "/usr/bin/pkill")
-        pkill.arguments = ["-KILL", "-f", "^" + NSRegularExpression.escapedPattern(for: ffmpeg) + " "]
+        pkill.arguments = ["-KILL", "-P", "1", "-f", "^" + NSRegularExpression.escapedPattern(for: ffmpeg) + " "]
         try? pkill.run()
         pkill.waitUntilExit()
     }
