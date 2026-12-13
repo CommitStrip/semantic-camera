@@ -60,10 +60,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func restartBackend() {
-        windowController?.showAndActivate()
-        if !session.isRunning {
-            _ = session.start()
-        }
+        windowController?.restartBackend()
     }
 
     @objc private func quitApp() {

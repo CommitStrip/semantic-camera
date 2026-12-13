@@ -107,6 +107,29 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
         NSApp.activate(ignoringOtherApps: true)
     }
 
+    func restartBackend() {
+        showAndActivate()
+        guard session.isRunning else {
+            loadStatusPage(title: "正在启动值守服务…", detail: "请稍候，本机工作台准备完成后将自动打开。")
+            _ = session.start()
+            return
+        }
+        loadStatusPage(title: "正在重新启动后台服务…", detail: "正在收口事件与关闭摄像头，完成后自动重新启动。")
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let self = self else { return }
+            let outcome = self.session.requestStop(timeoutSeconds: 10.0)
+            DispatchQueue.main.async {
+                switch outcome {
+                case .notRunning, .normalStopped, .exitedWithoutHandshake, .abnormalExitCode, .handshakeExitFailure:
+                    self.loadStatusPage(title: "正在启动值守服务…", detail: "请稍候，本机工作台准备完成后将自动打开。")
+                    _ = self.session.start()
+                case .timeout, .incompleteFinalization, .stopRequestFailed:
+                    self.showError("后台尚未完全收口（状态：\(outcome.rawValue)），未重新启动。")
+                }
+            }
+        }
+    }
+
     func beginGracefulQuit() {
         loadStatusPage(title: "正在安全停止值守…", detail: "正在收口事件与关闭摄像头，请稍候。")
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
