@@ -7,6 +7,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
     private let session: BackendSession
     private var allowedOrigin: String?
     private var forceQuit = false
+    private var restarting = false
 
     init(session: BackendSession) {
         self.session = session
@@ -109,23 +110,30 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
 
     func restartBackend() {
         showAndActivate()
+        guard !restarting else { return }
         guard session.isRunning else {
             loadStatusPage(title: "正在启动值守服务…", detail: "请稍候，本机工作台准备完成后将自动打开。")
             _ = session.start()
             return
         }
+        restarting = true
         loadStatusPage(title: "正在重新启动后台服务…", detail: "正在收口事件与关闭摄像头，完成后自动重新启动。")
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let self = self else { return }
             let outcome = self.session.requestStop(timeoutSeconds: 10.0)
+            // 收尾超过 10 秒时继续等旧后台退出，而不是放弃重启。
+            let deadline = Date().addingTimeInterval(120)
+            while outcome != .stopRequestFailed && self.session.isRunning && Date() < deadline {
+                Thread.sleep(forTimeInterval: 0.5)
+            }
             DispatchQueue.main.async {
-                switch outcome {
-                case .notRunning, .normalStopped, .exitedWithoutHandshake, .abnormalExitCode, .handshakeExitFailure:
-                    self.loadStatusPage(title: "正在启动值守服务…", detail: "请稍候，本机工作台准备完成后将自动打开。")
-                    _ = self.session.start()
-                case .timeout, .incompleteFinalization, .stopRequestFailed:
+                self.restarting = false
+                if self.session.isRunning {
                     self.showError("后台尚未完全收口（状态：\(outcome.rawValue)），未重新启动。")
+                    return
                 }
+                self.loadStatusPage(title: "正在启动值守服务…", detail: "请稍候，本机工作台准备完成后将自动打开。")
+                _ = self.session.start()
             }
         }
     }
