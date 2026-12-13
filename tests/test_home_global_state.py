@@ -316,3 +316,37 @@ def test_runtime_recorders_drive_recording_flag(tmp_path):
     rows = {r["id"]: r for r in camera_rows(_FakeState())}
     assert rows["r1"]["recording"] is True
     assert rows["r2"]["recording"] is False
+
+
+def test_frozen_stream_reports_stalled(tmp_path):
+    """断流后最后一帧仍在环形缓冲里：超过 30 秒无新帧必须显示 stalled 而不是 online。"""
+    import json
+    import time as _time
+
+    from scam.ui_api import camera_rows
+
+    config = tmp_path / "venue.json"
+    config.write_text(json.dumps({"cameras": [
+        {"id": "s1", "enabled": True, "detector": {"engine": "none"}}]}),
+        encoding="utf-8")
+
+    class _Runtime:
+        def snapshot(self):
+            return {"cameras": [{"camera": "s1", "online": True,
+                                 "has_frame": True,
+                                 "frame_at": _time.time() - 95}]}
+
+    class _FakeState:
+        runtime = _Runtime()
+        recorders = None
+        config_path = str(config)
+
+        def cameras(self):
+            return [{"id": "s1"}]
+
+        def cameras_result(self):
+            return {"ok": True, "cameras": self.cameras()}
+
+    row = {r["id"]: r for r in camera_rows(_FakeState())}["s1"]
+    assert row["state"] == "stalled"
+    assert row["stalled_seconds"] >= 90
