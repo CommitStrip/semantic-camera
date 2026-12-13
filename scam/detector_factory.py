@@ -194,9 +194,11 @@ def plan_detector(model_path, *, conf=None, classes=None, input_size=None):
         # 应用被移动或重装后，配置里记着旧安装位置的随包模型：同名时改用当前随包模型。
         from .win11_launcher import bundled_model_path
         bundled = bundled_model_path()
-        if (bundled and _os.path.isfile(bundled)
-                and _os.path.basename(bundled) == _os.path.basename(model_path)):
-            model_path = bundled
+        if bundled and _os.path.isfile(bundled):
+            # 只认随包布局（…/_internal/models/<文件名>），自选模型缺失照常报缺失。
+            tail = _os.path.normpath(bundled).split(_os.sep)[-3:]
+            if _os.path.normpath(model_path).split(_os.sep)[-3:] == tail:
+                model_path = bundled
     if not _os.path.isfile(model_path):
         return DetectorPlan(
             capability="detector_unavailable", issue="detector_missing",

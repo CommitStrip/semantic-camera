@@ -306,13 +306,13 @@ def test_stale_bundled_model_path_follows_moved_app(tmp_path, monkeypatch):
     """应用移动后，配置里旧安装位置的随包模型路径改用当前随包模型，而不是报模型缺失。"""
     from scam import detector_factory, win11_launcher
 
-    current = tmp_path / "new.app" / "models" / "rtmdet-n-person.onnx"
+    current = tmp_path / "new.app" / "_internal" / "models" / "rtmdet-n-person.onnx"
     current.parent.mkdir(parents=True)
     current.write_bytes(b"not-a-real-model")
     monkeypatch.setattr(win11_launcher, "bundled_model_path", lambda: str(current))
-    stale = str(tmp_path / "old.app" / "models" / "rtmdet-n-person.onnx")
+    stale = str(tmp_path / "old.app" / "_internal" / "models" / "rtmdet-n-person.onnx")
     plan = detector_factory.plan_detector(stale)
     assert plan.issue != "detector_missing"
     assert plan.model_path == str(current)
-    other = detector_factory.plan_detector(str(tmp_path / "old.app" / "custom.onnx"))
-    assert other.issue == "detector_missing"
+    custom = detector_factory.plan_detector(str(tmp_path / "mine" / "rtmdet-n-person.onnx"))
+    assert custom.issue == "detector_missing"
