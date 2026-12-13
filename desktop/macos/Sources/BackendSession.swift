@@ -105,6 +105,9 @@ final class BackendSession {
         proc.standardOutput = outPipe
         proc.standardError = errPipe
 
+        // 上一个进程退出时留下的信号不能让下一次停止等待提前返回。
+        while stopSemaphore.wait(timeout: .now()) == .success {}
+
         lock.lock()
         self.process = proc
         self.stdinPipe = inPipe
