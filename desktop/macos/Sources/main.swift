@@ -48,6 +48,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         item.button?.title = "语义摄像头"
         let menu = NSMenu()
         menu.addItem(NSMenuItem(title: "打开工作台", action: #selector(openWorkbench), keyEquivalent: "o"))
+        menu.addItem(NSMenuItem(title: "重新启动后台服务", action: #selector(restartBackend), keyEquivalent: "r"))
         menu.addItem(NSMenuItem.separator())
         menu.addItem(NSMenuItem(title: "停止并退出", action: #selector(quitApp), keyEquivalent: "q"))
         item.menu = menu
@@ -56,6 +57,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func openWorkbench() {
         windowController?.showAndActivate()
+    }
+
+    @objc private func restartBackend() {
+        windowController?.showAndActivate()
+        if !session.isRunning {
+            _ = session.start()
+        }
     }
 
     @objc private func quitApp() {

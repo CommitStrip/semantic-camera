@@ -61,7 +61,20 @@ final class BackendSession {
         return process?.isRunning ?? false
     }
 
+    /// 后端被强杀时 macOS 没有 Job Object，随包 ffmpeg 会被 launchd 收养；按随包路径清理。
+    static func killOrphanedBundledFFmpeg() {
+        guard let resources = Bundle.main.resourcePath else { return }
+        let ffmpeg = (resources as NSString).appendingPathComponent("backend/_internal/bin/ffmpeg")
+        guard FileManager.default.isExecutableFile(atPath: ffmpeg) else { return }
+        let pkill = Process()
+        pkill.executableURL = URL(fileURLWithPath: "/usr/bin/pkill")
+        pkill.arguments = ["-KILL", "-f", "^" + NSRegularExpression.escapedPattern(for: ffmpeg) + " "]
+        try? pkill.run()
+        pkill.waitUntilExit()
+    }
+
     func start() -> Bool {
+        Self.killOrphanedBundledFFmpeg()
         guard let launch = Self.resolveBackendLaunch() else {
             DispatchQueue.main.async { [weak self] in
                 self?.onFaulted?("未找到本机后端可执行文件（请检查应用包完整性或设置 SEMANTIC_CAMERA_BACKEND）。")
@@ -111,6 +124,7 @@ final class BackendSession {
             let code = Int(terminated.terminationStatus)
             self.lock.unlock()
             if !wasStopping {
+                Self.killOrphanedBundledFFmpeg()
                 DispatchQueue.main.async {
                     self.onFaulted?("后台服务意外退出（退出码 \(code)）。")
                 }
