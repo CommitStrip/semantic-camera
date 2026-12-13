@@ -195,9 +195,10 @@ def plan_detector(model_path, *, conf=None, classes=None, input_size=None):
         from .win11_launcher import bundled_model_path
         bundled = bundled_model_path()
         if bundled and _os.path.isfile(bundled):
-            # 只认随包布局（…/_internal/models/<文件名>），自选模型缺失照常报缺失。
-            tail = _os.path.normpath(bundled).split(_os.sep)[-3:]
-            if _os.path.normpath(model_path).split(_os.sep)[-3:] == tail:
+            # 只认随包布局（…/models/<随包文件名>）；安装目录改名或移动都算，
+            # 其它位置的自选模型缺失照常报缺失。
+            tail = _os.path.normpath(bundled).split(_os.sep)[-2:]
+            if _os.path.normpath(model_path).split(_os.sep)[-2:] == tail:
                 model_path = bundled
     if not _os.path.isfile(model_path):
         return DetectorPlan(
