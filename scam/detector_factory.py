@@ -191,6 +191,13 @@ def plan_detector(model_path, *, conf=None, classes=None, input_size=None):
         return DetectorPlan(capability="monitor_only", model_path=model_path)
 
     if not _os.path.isfile(model_path):
+        # 应用被移动或重装后，配置里记着旧安装位置的随包模型：同名时改用当前随包模型。
+        from .win11_launcher import bundled_model_path
+        bundled = bundled_model_path()
+        if (bundled and _os.path.isfile(bundled)
+                and _os.path.basename(bundled) == _os.path.basename(model_path)):
+            model_path = bundled
+    if not _os.path.isfile(model_path):
         return DetectorPlan(
             capability="detector_unavailable", issue="detector_missing",
             detail="模型文件不存在：%s（放置后重启值守）" % _short_path(model_path),
