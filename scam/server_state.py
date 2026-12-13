@@ -243,6 +243,18 @@ class WorkbenchState:
         conn.row_factory = sqlite3.Row
         return conn
 
+    def _baseline_conn(self):
+        """环境基线所在库：收敛运行时的基线在旧库（baseline_db），不在事件库。"""
+        baseline_db = getattr(self, "baseline_db", None)
+        if not baseline_db:
+            return self._conn()
+        try:
+            conn = sqlite3.connect(baseline_db)
+        except sqlite3.Error as exc:
+            raise WorkbenchDbUnavailable(type(exc).__name__) from None
+        conn.row_factory = sqlite3.Row
+        return conn
+
     # -- 相机与区域 -----------------------------------------------------------
 
     def cameras(self):
@@ -425,7 +437,7 @@ class WorkbenchState:
 
     def _record_baseline_failure(self, camera_id, summary):
         from .db import record_environment_baseline_failure
-        conn = self._conn()
+        conn = self._baseline_conn()
         try:
             record_environment_baseline_failure(conn, camera_id, summary=summary)
         finally:
@@ -434,7 +446,7 @@ class WorkbenchState:
     def _legacy_environment_profile(self, camera_id):
         if not CAMERA_ID_RE.match(camera_id or ""):
             return None
-        conn = self._conn()
+        conn = self._baseline_conn()
         try:
             return EnvironmentStore(conn).load(camera_id)
         finally:
@@ -444,7 +456,7 @@ class WorkbenchState:
         if not CAMERA_ID_RE.match(camera_id or ""):
             return None
         from .db import environment_baseline_status
-        conn = self._conn()
+        conn = self._baseline_conn()
         try:
             status = environment_baseline_status(conn, camera_id)
         finally:
@@ -476,7 +488,7 @@ class WorkbenchState:
         from .db import environment_baseline_history, get_environment_baseline
         if not CAMERA_ID_RE.match(camera_id or ""):
             return None
-        conn = self._conn()
+        conn = self._baseline_conn()
         try:
             rows = environment_baseline_history(conn, camera_id, limit=limit)
             for row in rows:
@@ -501,7 +513,7 @@ class WorkbenchState:
 
     def _discard_attempt_file(self, stored):
         try:
-            check = self._conn()
+            check = self._baseline_conn()
             try:
                 row = check.execute(
                     "SELECT COUNT(*) AS n FROM environment_baselines WHERE evidence_path=?",
@@ -522,7 +534,7 @@ class WorkbenchState:
         from .db import environment_baseline_status, get_environment_baseline
         if baseline_id is not None and ("/" in baseline_id or "\\" in baseline_id or not baseline_id):
             return "unknown", None
-        conn = self._conn()
+        conn = self._baseline_conn()
         try:
             if baseline_id is None:
                 status = environment_baseline_status(conn, camera_id)
@@ -588,7 +600,7 @@ class WorkbenchState:
             except (AttributeError, TypeError, ValueError):
                 self._record_baseline_failure(camera_id, "当前相机尚无可用画面")
                 return "frame_unavailable", None
-            conn = self._conn()
+            conn = self._baseline_conn()
             try:
                 env_state, profile = EnvironmentStore(conn).analyze(
                     camera_id, provider=self.environment_provider,
@@ -634,7 +646,7 @@ class WorkbenchState:
                 fingerprint = "unknown"
             if model_id == "unknown":
                 fingerprint = "unknown"
-            db_conn = self._conn()
+            db_conn = self._baseline_conn()
             try:
                 version = establish_environment_baseline(
                     db_conn, camera=camera_id,
