@@ -38,6 +38,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
         window.delegate = self
         webView.navigationDelegate = self
         webView.uiDelegate = self
+        if #available(macOS 13.3, *) {
+            webView.isInspectable = UserDefaults.standard.bool(forKey: "WebInspectorEnabled")
+        }
         loadStatusPage(title: "正在启动值守服务…", detail: "请稍候，本机工作台准备完成后将自动打开。")
     }
 
