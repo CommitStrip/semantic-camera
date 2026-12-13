@@ -236,6 +236,14 @@ def camera_rows(state, *, day=None):
                 recording[str(item.get("camera"))] = bool(item.get("recording"))
         except Exception:  # noqa: BLE001
             recording = {}
+    else:
+        # 收敛运行时自己持有录像器，工作台状态不另存 RecordingManager。
+        runtime_obj = getattr(state, "runtime", None)
+        for recorder in getattr(runtime_obj, "recorders", None) or []:
+            try:
+                recording[str(recorder.camera_id)] = bool(recorder.running)
+            except Exception:  # noqa: BLE001
+                continue
     counts = _today_counts(state, configured, day)
     ids = []
     result = (state.cameras_result()
