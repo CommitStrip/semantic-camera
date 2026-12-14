@@ -31,3 +31,7 @@ SEMANTIC_CAMERA_PYTHON="$PWD/.venv/bin/python" open dist/macos/SemanticCamera.ap
 向导和打包版工作台为内置检测模型保存 `@bundled/rtmdet-n-person.onnx`，
 移动或重命名 `.app` 后仍从当前安装包加载。若将 `detector.model` 改为自选文件路径，
 该文件缺失时会报告检测不可用，不会用同名内置权重代替。
+
+用独立命令检查移动或改名后的应用包时，指定目标安装位置：
+`scam-macos-preflight --app-bundle "/path/to/SemanticCamera.app"`。
+这只检查包里的权重文件是否存在，不会运行检测或验证精度。

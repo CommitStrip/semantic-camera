@@ -93,6 +93,7 @@ CATALOG = {
 BUNDLED_DETECTOR = "rtmdet-n-person"
 BUNDLED_DETECTOR_FILE = "rtmdet-n-person.onnx"
 BUNDLED_DETECTOR_REF = "@bundled/" + BUNDLED_DETECTOR_FILE
+MACOS_BACKEND_LAYOUT = ("Contents", "Resources", "backend")
 
 
 def bundled_detector_path(base):

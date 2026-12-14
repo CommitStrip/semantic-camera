@@ -266,23 +266,24 @@ def bundled_model_path():
     return None
 
 
-def resolve_detector_model_path(model):
+def resolve_detector_model_path(model, *, bundled_lookup=None):
     """Resolve explicit bundle refs and old macOS app paths; never guess custom weights."""
     from pathlib import Path
-    from .model_registry import BUNDLED_DETECTOR_FILE, BUNDLED_DETECTOR_REF
+    from .model_registry import (BUNDLED_DETECTOR_FILE, BUNDLED_DETECTOR_REF,
+                                 MACOS_BACKEND_LAYOUT)
 
+    find_bundled = bundled_lookup or bundled_model_path
     if model == BUNDLED_DETECTOR_REF:
-        return bundled_model_path()
+        return find_bundled()
     if (model and isinstance(model, (str, Path)) and sys.platform == "darwin"
             and not os.path.isfile(model)):
         path = Path(model)
-        suffix = ("Contents", "Resources", "backend", "_internal", "models",
-                  BUNDLED_DETECTOR_FILE)
+        suffix = MACOS_BACKEND_LAYOUT + ("_internal", "models", BUNDLED_DETECTOR_FILE)
         if (path.is_absolute() and ".." not in path.parts
                 and len(path.parts) > len(suffix)
                 and path.parts[-len(suffix):] == suffix
                 and path.parts[-len(suffix) - 1].endswith(".app")):
-            return bundled_model_path() or model
+            return find_bundled() or model
     return model
 
 

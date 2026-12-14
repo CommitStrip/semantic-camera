@@ -18,6 +18,8 @@ import sys
 
 from .config import load_venue, validate_venue
 from .editions import MACOS_WORKSTATION, WIN11_WORKSTATION
+from .model_registry import (BUNDLED_DETECTOR_REF, MACOS_BACKEND_LAYOUT,
+                             bundled_detector_path)
 from .platform import app_data_dir, find_ffmpeg
 from .win11_launcher import resolve_detector_model_path
 
@@ -53,9 +55,27 @@ def _dependency_checks(find_spec=importlib.util.find_spec):
     return checks
 
 
+def _macos_backend_dir(app_bundle):
+    app = Path(app_bundle).expanduser()
+    backend = app.joinpath(*MACOS_BACKEND_LAYOUT)
+    if app.suffix == ".app" and (backend / "semantic-camera-backend").is_file():
+        return backend
+    return None
+
+
+def _default_macos_backend_dir():
+    candidates = (Path("/Applications"), Path.home() / "Applications")
+    backends = [
+        backend for parent in candidates
+        if (backend := _macos_backend_dir(parent / "SemanticCamera.app"))
+        is not None
+    ]
+    return backends[0] if len(backends) == 1 else None
+
+
 def collect_preflight(config_path=None, *, current_platform=None,
                       find_spec=importlib.util.find_spec, ffmpeg_path=None,
-                      edition=None):
+                      edition=None, app_bundle=None):
     """收集可重复的自动预检结果；不打开摄像头、不加载模型。"""
     target_edition = edition or WIN11_WORKSTATION
     expected_config = Path(target_edition.default_config())
@@ -78,6 +98,27 @@ def collect_preflight(config_path=None, *, current_platform=None,
         _check("config_exists", config.is_file(),
                "present" if config.is_file() else "missing"),
     ]
+    macos_target = target_edition.platform == "darwin"
+    explicit_bundle = macos_target and app_bundle is not None
+    backend_dir = None
+    if macos_target:
+        if explicit_bundle:
+            backend_dir = _macos_backend_dir(app_bundle)
+            checks.append(_check(
+                "app_bundle", backend_dir is not None,
+                "packaged backend present" if backend_dir is not None else
+                "--app-bundle must name a .app with the packaged backend"))
+        else:
+            backend_dir = _default_macos_backend_dir()
+
+    def packaged_detector():
+        if backend_dir is None:
+            return None
+        path = bundled_detector_path(backend_dir / "_internal")
+        return str(path) if path.is_file() else None
+
+    bundled_lookup = (packaged_detector
+                      if backend_dir is not None or explicit_bundle else None)
     checks.extend(_dependency_checks(find_spec))
     if ffmpeg_path is None:
         ffmpeg = find_ffmpeg() if target_edition.platform == "darwin" else shutil.which("ffmpeg")
@@ -87,6 +128,7 @@ def collect_preflight(config_path=None, *, current_platform=None,
                          "available" if ffmpeg else "missing"))
 
     cameras = []
+    camera_checks = []
     config_errors = []
     if config.is_file():
         try:
@@ -96,32 +138,37 @@ def collect_preflight(config_path=None, *, current_platform=None,
                     venue, dict) else []:
                 detector = camera.get("detector") or {}
                 engine = detector.get("engine")
-                model = (resolve_detector_model_path(detector.get("model"))
-                         if engine == "onnx" else None)
+                configured_model = detector.get("model")
+                model = None
+                if engine == "onnx" and isinstance(configured_model, str):
+                    model = resolve_detector_model_path(
+                        configured_model, bundled_lookup=bundled_lookup)
+                present = bool(model and Path(model).is_file())
                 cameras.append({
                     "id": camera.get("id"),
                     "source_kind": camera.get("source_kind", "unspecified"),
                     "mode": "alerting" if engine == "onnx" else "monitor_only",
-                    "model_present": bool(model and Path(model).is_file()),
+                    "model_present": present,
                     "recording_enabled": camera.get("record_enabled", False)
                     is True,
                 })
+                cid = camera.get("id") or "unknown"
+                if engine != "onnx":
+                    camera_checks.append(_check(
+                        f"camera:{cid}:honest_mode", True,
+                        "monitor_only; alerts are disabled", blocking=False))
+                    continue
+                detail = "model present" if present else "configured model missing"
+                if (not present and configured_model == BUNDLED_DETECTOR_REF
+                        and macos_target and backend_dir is None):
+                    detail = "bundled model not verified; specify --app-bundle"
+                camera_checks.append(_check(f"camera:{cid}:model", present, detail))
         except (OSError, ValueError, json.JSONDecodeError) as exc:
             config_errors = [f"配置读取失败: {type(exc).__name__}"]
     checks.append(_check("config_valid", not config_errors,
                          "; ".join(config_errors) if config_errors else "valid"))
 
-    for camera in cameras:
-        cid = camera["id"] or "unknown"
-        if camera["mode"] == "alerting":
-            checks.append(_check(
-                f"camera:{cid}:model", camera["model_present"],
-                "model present" if camera["model_present"] else
-                "configured model missing"))
-        else:
-            checks.append(_check(
-                f"camera:{cid}:honest_mode", True,
-                "monitor_only; alerts are disabled", blocking=False))
+    checks.extend(camera_checks)
 
     blocking_passed = all(item["passed"] for item in checks
                           if item["blocking"])
@@ -183,11 +230,14 @@ def _run_preflight_cli(argv, *, edition, description):
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument("--config", default=edition.default_config())
     parser.add_argument("--report", default=default_report_path(edition))
+    if edition.platform == "darwin":
+        parser.add_argument("--app-bundle", help="指定用于检查内置权重的 .app 路径")
     args = parser.parse_args(argv)
     if edition is WIN11_WORKSTATION:
         report = collect_preflight(args.config)
     else:
-        report = collect_preflight(args.config, edition=edition)
+        report = collect_preflight(args.config, edition=edition,
+                                   app_bundle=args.app_bundle)
     write_report(args.report, report)
     summary = report["summary"]
     print("[OK] 自动预检通过" if summary["launch_ready"] else
