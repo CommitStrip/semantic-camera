@@ -157,12 +157,16 @@ def test_launcher_reports_missing_ffmpeg_without_blocking(capsys, monkeypatch):
 
 
 def test_bundled_model_path_follows_packaged_layout(monkeypatch, tmp_path):
-    """随包模型只在发行包布局下生效；源码运行不得凭空造出路径。"""
+    """没有本地权重的源码目录返回 None，打包后从实际包目录找权重。"""
     from scam import win11_launcher as launcher
 
     from scam.model_registry import BUNDLED_DETECTOR_FILE
 
-    assert launcher.bundled_model_path() is None, "源码运行应为 None"
+    monkeypatch.setattr(launcher, "__file__",
+                        str(tmp_path / "source" / "scam" / "win11_launcher.py"))
+    monkeypatch.setattr(launcher.sys, "executable",
+                        str(tmp_path / "source" / "bin" / "python"))
+    assert launcher.bundled_model_path() is None
     models = tmp_path / "models"
     models.mkdir()
     # 用随包模型的真名建文件：把旧名写进断言会让"代码与包不一致"永远测不出来。

@@ -63,16 +63,6 @@ def _macos_backend_dir(app_bundle):
     return None
 
 
-def _default_macos_backend_dir():
-    candidates = (Path("/Applications"), Path.home() / "Applications")
-    backends = [
-        backend for parent in candidates
-        if (backend := _macos_backend_dir(parent / "SemanticCamera.app"))
-        is not None
-    ]
-    return backends[0] if len(backends) == 1 else None
-
-
 def collect_preflight(config_path=None, *, current_platform=None,
                       find_spec=importlib.util.find_spec, ffmpeg_path=None,
                       edition=None, app_bundle=None):
@@ -100,25 +90,27 @@ def collect_preflight(config_path=None, *, current_platform=None,
     ]
     macos_target = target_edition.platform == "darwin"
     explicit_bundle = macos_target and app_bundle is not None
-    backend_dir = None
-    if macos_target:
-        if explicit_bundle:
-            backend_dir = _macos_backend_dir(app_bundle)
-            checks.append(_check(
-                "app_bundle", backend_dir is not None,
-                "packaged backend present" if backend_dir is not None else
-                "--app-bundle must name a .app with the packaged backend"))
-        else:
-            backend_dir = _default_macos_backend_dir()
+    bundled_lookup = None
+    app_bundle_ready = True
+    if explicit_bundle:
+        backend_dir = _macos_backend_dir(app_bundle)
+        packaged_model = None
+        if backend_dir is not None:
+            model_file = bundled_detector_path(backend_dir / "_internal")
+            if model_file.is_file():
+                packaged_model = str(model_file)
 
-    def packaged_detector():
+        def bundled_lookup():
+            return packaged_model
+
         if backend_dir is None:
-            return None
-        path = bundled_detector_path(backend_dir / "_internal")
-        return str(path) if path.is_file() else None
-
-    bundled_lookup = (packaged_detector
-                      if backend_dir is not None or explicit_bundle else None)
+            detail = "--app-bundle must name a .app with the packaged backend"
+        elif packaged_model is None:
+            detail = "packaged detector missing"
+        else:
+            detail = "packaged backend and detector present"
+        app_bundle_ready = packaged_model is not None
+        checks.append(_check("app_bundle", app_bundle_ready, detail))
     checks.extend(_dependency_checks(find_spec))
     if ffmpeg_path is None:
         ffmpeg = find_ffmpeg() if target_edition.platform == "darwin" else shutil.which("ffmpeg")
@@ -160,7 +152,7 @@ def collect_preflight(config_path=None, *, current_platform=None,
                     continue
                 detail = "model present" if present else "configured model missing"
                 if (not present and configured_model == BUNDLED_DETECTOR_REF
-                        and macos_target and backend_dir is None):
+                        and macos_target and not explicit_bundle):
                     detail = "bundled model not verified; specify --app-bundle"
                 camera_checks.append(_check(f"camera:{cid}:model", present, detail))
         except (OSError, ValueError, json.JSONDecodeError) as exc:
@@ -172,7 +164,7 @@ def collect_preflight(config_path=None, *, current_platform=None,
 
     blocking_passed = all(item["passed"] for item in checks
                           if item["blocking"])
-    alerting_ready = bool(cameras) and all(
+    alerting_ready = app_bundle_ready and bool(cameras) and all(
         camera["mode"] == "alerting" and camera["model_present"]
         for camera in cameras)
     return {

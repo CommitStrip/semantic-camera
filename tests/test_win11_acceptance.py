@@ -88,10 +88,10 @@ def test_preflight_blocks_non_windows_missing_dependencies_and_bad_config(
 
 @pytest.mark.parametrize(("case", "ready", "detail"), [
     ("packaged", True, "model present"),
-    ("default_install", True, "model present"),
+    ("source_with_app_installed", False,
+     "bundled model not verified; specify --app-bundle"),
     ("missing_packaged", False, "configured model missing"),
     ("custom", False, "configured model missing"),
-    ("no_target", False, "bundled model not verified; specify --app-bundle"),
 ])
 def test_standalone_macos_preflight_checks_the_selected_app(
         tmp_path, monkeypatch, case, ready, detail):
@@ -105,8 +105,9 @@ def test_standalone_macos_preflight_checks_the_selected_app(
     monkeypatch.setattr(win11_launcher, "bundled_model_path", lambda: None)
     config = tmp_path / "semantic-camera" / "cameras.json"
     config.parent.mkdir()
-    app = (tmp_path / "Applications" / "SemanticCamera.app" if case == "default_install"
-           else tmp_path / "Moved and renamed.app")
+    source_mode = case == "source_with_app_installed"
+    app = (tmp_path / "Applications" / "SemanticCamera.app"
+           if source_mode else tmp_path / "Moved and renamed.app")
     backend = app.joinpath(*MACOS_BACKEND_LAYOUT)
     bundled = bundled_detector_path(backend / "_internal")
     bundled.parent.mkdir(parents=True)
@@ -123,7 +124,7 @@ def test_standalone_macos_preflight_checks_the_selected_app(
     report = acceptance.collect_preflight(
         config, current_platform="darwin", edition=MACOS_WORKSTATION,
         find_spec=_all_dependencies, ffmpeg_path="ffmpeg",
-        app_bundle=None if case in ("default_install", "no_target") else str(app))
+        app_bundle=None if source_mode else str(app))
 
     assert report["summary"]["launch_ready"] is ready
     assert report["summary"]["alerting_ready"] is ready
@@ -131,6 +132,44 @@ def test_standalone_macos_preflight_checks_the_selected_app(
                        if item["name"] == "camera:front-door:model")
     assert model_check["passed"] is ready
     assert model_check["detail"] == detail
+
+
+@pytest.mark.parametrize("custom_detector", [False, True])
+@pytest.mark.parametrize("bundle_has_model", [False, True])
+def test_explicit_macos_preflight_requires_bundled_model_with_no_camera_refs(
+        tmp_path, monkeypatch, custom_detector, bundle_has_model):
+    from scam.editions import MACOS_WORKSTATION
+    from scam.model_registry import MACOS_BACKEND_LAYOUT, bundled_detector_path
+
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    config = tmp_path / "semantic-camera" / "cameras.json"
+    config.parent.mkdir()
+    app = tmp_path / "SemanticCamera.app"
+    backend = app.joinpath(*MACOS_BACKEND_LAYOUT)
+    backend.mkdir(parents=True)
+    (backend / "semantic-camera-backend").touch()
+    if bundle_has_model:
+        model_file = bundled_detector_path(backend / "_internal")
+        model_file.parent.mkdir(parents=True)
+        model_file.touch()
+    detector = None
+    if custom_detector:
+        custom = tmp_path / "custom.onnx"
+        custom.touch()
+        detector = {"engine": "onnx", "model": str(custom), "classes": ["person"]}
+    config.write_text(json.dumps(_venue(detector=detector)), encoding="utf-8")
+
+    report = acceptance.collect_preflight(
+        config, current_platform="darwin", edition=MACOS_WORKSTATION,
+        find_spec=_all_dependencies, ffmpeg_path="ffmpeg", app_bundle=app)
+
+    assert report["summary"]["launch_ready"] is bundle_has_model
+    assert report["summary"]["alerting_ready"] is (bundle_has_model and custom_detector)
+    bundle_check = next(item for item in report["checks"]
+                        if item["name"] == "app_bundle")
+    assert bundle_check["passed"] is bundle_has_model
+    if not bundle_has_model:
+        assert bundle_check["detail"] == "packaged detector missing"
 
 
 def test_report_write_is_atomic_and_cli_returns_gate_status(
