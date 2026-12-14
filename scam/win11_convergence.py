@@ -1815,6 +1815,9 @@ class ConvergenceRuntime:
                     files = remove_unreferenced(self.store, orphan_paths)
                 summary["files_removed"] = len(files["deleted"])
             except Exception as exc:  # noqa: BLE001
+                with self._lock:
+                    self._maintenance["last_gc_sqlite_error"] = getattr(
+                        exc, "sqlite_errorname", None)
                 summary["errors"].append("gc:%s" % (type(exc).__name__,))
         with self._lock:
             self._maintenance["runs"] += 1
