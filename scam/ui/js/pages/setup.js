@@ -141,7 +141,7 @@ function resetFromInfo() {
       detectorClasses = prefill.detector_classes.join(', ');
     }
   } else {
-    detectorModel = (info && info.default_model) || '';
+    detectorModel = (info && (info.default_model_ref || info.default_model)) || '';
   }
   monitorOnly = false;
   if (sourceKind === 'camera' && !String(sourceValue).trim()) sourceValue = '0';

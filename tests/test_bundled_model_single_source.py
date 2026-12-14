@@ -34,7 +34,8 @@ def test_build_script_uses_registry_name():
 
 def test_launcher_and_desktop_use_registry_name():
     root = Path(__file__).resolve().parents[1].joinpath("scam")
-    for name in ("win11_launcher.py", "win11_desktop.py"):
-        text = root.joinpath(name).read_text(encoding="utf-8")
-        assert "bundled_detector_path" in text, name
-        assert "person-detector.onnx" not in text, name
+    launcher = root.joinpath("win11_launcher.py").read_text(encoding="utf-8")
+    desktop = root.joinpath("win11_desktop.py").read_text(encoding="utf-8")
+    assert "bundled_detector_path" in launcher
+    assert "from .win11_launcher import bundled_model_path" in desktop
+    assert "person-detector.onnx" not in launcher + desktop

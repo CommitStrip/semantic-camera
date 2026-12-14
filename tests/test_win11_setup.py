@@ -215,6 +215,34 @@ def test_setup_post_requires_json_and_session_token(tmp_path):
     assert handler.status == 415 and not state.saved.is_set()
 
 
+@pytest.mark.parametrize("use_default", [True, False])
+def test_setup_saves_bundle_ref_without_rewriting_custom_path(
+        tmp_path, monkeypatch, use_default):
+    from scam import detector_factory, win11_launcher
+    from scam.model_registry import BUNDLED_DETECTOR_FILE, BUNDLED_DETECTOR_REF
+
+    model = tmp_path / "new-install" / "models" / BUNDLED_DETECTOR_FILE
+    model.parent.mkdir(parents=True)
+    model.touch()
+    monkeypatch.setattr(win11_launcher, "bundled_model_path", lambda: str(model))
+    monkeypatch.setattr(detector_factory, "load_detector", lambda *a, **kw: object())
+    state = SetupState(str(tmp_path / "cameras.json"), "good",
+                       default_model_path=str(model))
+    assert setup_mode_payload(state)["default_model_ref"] == BUNDLED_DETECTOR_REF
+    chosen = (BUNDLED_DETECTOR_REF if use_default else
+              str(tmp_path / "operator" / "models" / BUNDLED_DETECTOR_FILE))
+    handler = _Handler(path="/api/setup", body=_payload(detector_model=chosen),
+                       state=state, token="good")
+    handler.do_POST()
+
+    assert handler.status == 200
+    saved = load_venue(state.config_path)["cameras"][0]["detector"]
+    assert saved["model"] == chosen
+    readiness = handler.json_body()["detector"][0]
+    assert readiness["ready"] is use_default
+    assert readiness["issue"] == (None if use_default else "detector_missing")
+
+
 def test_setup_post_persists_once_without_returning_credentials(
         tmp_path, monkeypatch):
     state = SetupState(str(tmp_path / "cameras.json"), "good")

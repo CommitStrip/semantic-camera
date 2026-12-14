@@ -6,8 +6,10 @@
 
 from __future__ import annotations
 
+import sys
 import threading
 import time
+from contextlib import closing
 from types import SimpleNamespace
 
 import pytest
@@ -64,6 +66,34 @@ def test_pure_motion_creates_event_and_initial_notification(tmp_path):
     assert len(notifications) == 1
     assert notifications[0]["kind"] == "initial_fact"
     assert runtime.stop() == []
+
+
+def test_retention_write_conflict_does_not_block_detection_writes(tmp_path):
+    runtime, _ = _runtime(tmp_path, [], event_retention={"cam1": 1},
+                          clock=lambda: 90000.0)
+    try:
+        store = runtime.store
+        for t in (1000.0, 1001.0):
+            store.record_observation(_obs(t=t))
+        with closing(store.conn.execute("SELECT * FROM observations")) as reader:
+            reader.fetchone()
+            with EventStore(store.path) as other:
+                other.record_observation(_obs(t=1002.0))
+            result = runtime.run_maintenance(now=90000.0)
+            assert result["errors"] == ["gc:OperationalError"]
+            if sys.version_info >= (3, 11):
+                assert runtime.status()["maintenance"]["last_gc_sqlite_error"] == (
+                    "SQLITE_BUSY_SNAPSHOT")
+
+        runtime._project_batch([_obs(t=1003.0)])
+        event = store.get_open_event("cam1")
+        assert event is not None
+        runtime._handle_detection_outputs(
+            "cam1", None, [_obs(t=1004.0, kind="object")], [])
+        assert store.latest_observed_at("cam1", "run1") == 1004.0
+        assert store.notifications_of(event["event_id"])
+    finally:
+        runtime.stop()
 
 
 def test_no_second_writer_and_shutdown_closes_events(tmp_path):

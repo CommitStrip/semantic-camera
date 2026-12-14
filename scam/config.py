@@ -785,9 +785,13 @@ def resolve_venue_asset_paths(value, path, install_root=None):
         container[key] = str(target)
 
     cameras = result.get("cameras")
+    from .model_registry import BUNDLED_DETECTOR_REF
     for camera in cameras if isinstance(cameras, list) else ():
         if isinstance(camera, dict):
-            rewrite(camera.get("detector"), "model")
+            detector = camera.get("detector")
+            if (isinstance(detector, dict)
+                    and detector.get("model") != BUNDLED_DETECTOR_REF):
+                rewrite(detector, "model")
     for key in ("repo_path", "checkpoint"):
         rewrite(result.get("l2"), key)
     local = result.get("l3")

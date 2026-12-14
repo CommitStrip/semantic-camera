@@ -418,6 +418,7 @@ def main(argv=None, *, edition=None, stop_event=None, lifecycle_hook=None):
         state = WorkbenchState(event_db, config_path=args.config,
                                legacy_db=legacy_zone_db)
         state.convergence_db = event_db
+        state.baseline_db = WIN11_WORKSTATION.default_db()
         try:
             server = bind_workbench(WorkbenchServer, state,
                                     root=_active.get() or entry_root(argv),

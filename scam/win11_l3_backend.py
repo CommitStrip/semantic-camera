@@ -73,7 +73,8 @@ class LocalTransformersL3Backend(L3VisionModel):
                  infer_timeout_s=INFER_TIMEOUT_S_DEFAULT,
                  load_timeout_s=LOAD_TIMEOUT_S_DEFAULT, dtype=None,
                  precision_mode=None, attention_implementation=None,
-                 vision_chunk_size=None, max_new_tokens=None) -> None:
+                 vision_chunk_size=None, max_new_tokens=None,
+                 device=None) -> None:
         if dtype is not None and str(dtype) not in ("float32", "bfloat16"):
             raise ValueError(
                 f"专用适配（transformers 通道）不支持精度 {dtype!r}："
@@ -96,7 +97,8 @@ class LocalTransformersL3Backend(L3VisionModel):
                 ("precision_mode", precision_mode),
                 ("attention_implementation", attention_implementation),
                 ("vision_chunk_size", vision_chunk_size),
-                ("max_new_tokens", max_new_tokens)) if v is not None}
+                ("max_new_tokens", max_new_tokens),
+                ("device", device)) if v is not None}
             provider = self._build_provider(model_path, timeout_s, dtype, **options)
             self._provider_built_here = True
 
@@ -255,7 +257,7 @@ class LocalTransformersL3Backend(L3VisionModel):
     @staticmethod
     def _build_provider(model_path, timeout_s, dtype=None, precision_mode=None,
                         attention_implementation=None, vision_chunk_size=None,
-                        max_new_tokens=None):
+                        max_new_tokens=None, device=None):
         from scam.models import build_local_transformers
         timeout = int(timeout_s) if timeout_s is not None and float(timeout_s) > 0 else 120
         return build_local_transformers(
@@ -263,7 +265,8 @@ class LocalTransformersL3Backend(L3VisionModel):
             precision_mode=precision_mode,
             attention_implementation=attention_implementation,
             vision_chunk_size=vision_chunk_size,
-            max_new_tokens=max_new_tokens)
+            max_new_tokens=max_new_tokens,
+            device=device)
 
     def _get_executor(self) -> concurrent.futures.ThreadPoolExecutor:
         with self._lock:

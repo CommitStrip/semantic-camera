@@ -251,6 +251,8 @@ class ConvergenceRuntime:
         self._last_boxed_lock = threading.Lock()
         self._detection_factory = detection_factory
         self._detector_states = {}
+        # 每路最新帧的本机接收时间：给工作台判断“断流仍停在最后一帧”。
+        self._frame_received_at = {}
         self._attention_cache = {}
         self._attention_last = {"level": "unknown", "priority": 0}
         self._unassociated = 0
@@ -501,6 +503,7 @@ class ConvergenceRuntime:
                         mapped_ts, capture_seq)
                     self.frames.ring(camera_id).push(
                         frame, mapped_ts, frame_seq=capture_seq)
+                    self._frame_received_at[camera_id] = time.time()
                 if observations:
                     decisions = self._project_batch(
                         observations, frame, previous_frame=previous_frame,
@@ -1812,6 +1815,9 @@ class ConvergenceRuntime:
                     files = remove_unreferenced(self.store, orphan_paths)
                 summary["files_removed"] = len(files["deleted"])
             except Exception as exc:  # noqa: BLE001
+                with self._lock:
+                    self._maintenance["last_gc_sqlite_error"] = getattr(
+                        exc, "sqlite_errorname", None)
                 summary["errors"].append("gc:%s" % (type(exc).__name__,))
         with self._lock:
             self._maintenance["runs"] += 1
@@ -2127,6 +2133,8 @@ class ConvergenceRuntime:
                 "camera": camera_id,
                 "online": has_frame,
                 "has_frame": has_frame,
+                "frame_at": (self._frame_received_at.get(camera_id)
+                             if has_frame else None),
                 "hint": base_hint,
                 "state": state_text,
                 "capability": cap,

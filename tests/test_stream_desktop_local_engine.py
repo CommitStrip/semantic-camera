@@ -131,6 +131,15 @@ def test_mjpeg_stream_returns_valid_multipart_frames():
     assert frames[0] in body
     assert frames[1] in body
 
+    h_fetch = _StubHandler(
+        "GET", "/api/stream/video/front?format=framed&max_frames=2&fps=15&w=640",
+        state=_FakeState())
+    h_fetch.do_GET()
+    assert h_fetch.status == 200
+    assert h_fetch.response_headers["Content-Type"] == "application/octet-stream"
+    assert h_fetch.wfile.getvalue() == b"".join(
+        len(frame).to_bytes(4, "big") + frame for frame in frames)
+
     h_unknown = _StubHandler("GET", "/api/stream/video/missing", state=st)
     h_unknown.do_GET()
     assert h_unknown.status == 404

@@ -16,6 +16,7 @@ import {
 import { clock, dateLabel, duration as fmtDuration, sinceText, timeWithDay }
   from '../lib/format.js';
 import { cameraLabel } from '../lib/cameras.js';
+import { startMjpeg, stopMjpeg } from '../lib/mjpeg.js';
 import { currentRoute } from '../router.js';
 
 const LAYOUT_ORDER = ['single', '2x2', '1p5', '3x3'];
@@ -98,6 +99,7 @@ function renderTile(camera, layoutKey, index) {
     hasFrame: liveStates.includes(status) && hasPreview,
     frameUrl: shot ? shot.url : camera.frame_url,
     streamUrl: shot ? shot.stream_url : camera.stream_url,
+    managedStream: document.documentElement.dataset.macosApp === 'true',
     lastChangeS: since === null || since === undefined ? null : Number(since),
     selected: focusId === camera.id,
     big: layoutKey === '1p5' && index === 0,
@@ -107,9 +109,18 @@ function renderTile(camera, layoutKey, index) {
   });
 }
 
+function stopGridStreams(host) {
+  for (const img of host.querySelectorAll('img[data-stream="mjpeg"][data-managed-stream]')) {
+    img.dataset.stream = 'closed';
+    stopMjpeg(img);
+    img.removeAttribute('src');
+  }
+}
+
 function paintGrid() {
   const host = document.getElementById('home-grid');
   if (!host) return;
+  stopGridStreams(host);
   if (camerasError && !(cameras || []).length) {
     // 读取失败不能画成"还没有添加摄像头"——那会让用户以为摄像头丢了。
     host.replaceChildren(errorState({
@@ -525,12 +536,13 @@ async function refreshSnapshots() {
     const payload = await api.snapshots({
       ids: ids.join(','), w: 640,
     });
+    if (seq !== mountSeq) return;
     snapshots = payload && payload.snapshots ? payload.snapshots : [];
     failures = 0;
   } catch (error) {
+    if (seq !== mountSeq) return;
     failures += 1;
   }
-  if (seq !== mountSeq) return;
   if (!patchGridSnapshots()) paintGrid();
   schedule();
 }
@@ -538,15 +550,17 @@ async function refreshSnapshots() {
 async function refreshSummary() {
   const seq = mountSeq;
   try {
-    summary = await api.summary({});
+    const payload = await api.summary({});
+    if (seq !== mountSeq) return;
+    summary = payload;
     // 后端明确说"读不到"（available=false）也是失败，不是"今天没有事"。
     summaryError = summary && summary.available === false
       ? { unavailable: summary.reason || 'summary_unavailable' } : null;
   } catch (error) {
+    if (seq !== mountSeq) return;
     summary = null;
     summaryError = error;
   }
-  if (seq !== mountSeq) return;
   renderPanel();
   renderAttention();
 }
@@ -639,9 +653,10 @@ export async function mount(view, ctx) {
     if (!host) return;
     if (document.visibilityState === 'hidden') {
       for (const img of host.querySelectorAll('img[data-stream="mjpeg"]')) {
-        if (img.dataset.fallbackUrl) {
+        if (img.dataset.fallbackUrl || img.dataset.managedStream) {
           img.dataset.stream = 'paused';
-          img.src = img.dataset.fallbackUrl;
+          stopMjpeg(img);
+          if (img.dataset.fallbackUrl) img.src = img.dataset.fallbackUrl;
         }
       }
     }
@@ -649,6 +664,9 @@ export async function mount(view, ctx) {
   document.addEventListener('keydown', onKey);
   document.addEventListener('visibilitychange', onVisibility);
   return () => {
+    mountSeq += 1;
+    ctxRef = null;
+    stopGridStreams(gridHost);
     if (pollTimer) clearTimeout(pollTimer);
     if (summaryTimer) clearInterval(summaryTimer);
     if (streamDebounceTimer) {
@@ -680,7 +698,8 @@ export function onVisible() {
     for (const img of host.querySelectorAll('img[data-stream="paused"]')) {
       if (img.dataset.streamUrl) {
         img.dataset.stream = 'mjpeg';
-        img.src = img.dataset.streamUrl;
+        if (img.dataset.managedStream) startMjpeg(img);
+        else img.src = img.dataset.streamUrl;
       }
     }
   }

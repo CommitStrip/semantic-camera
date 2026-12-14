@@ -5,11 +5,11 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "scam"
 version = "0.2.1"
-description = "语义摄像头 —— Windows 11 上的场所语义值守层（唯一上游：VUS）"
+description = "语义摄像头 —— 本机场所语义值守层（支持 Windows 11 / macOS；唯一上游：VUS）"
 requires-python = ">=3.10"
 dependencies = [
     "numpy",
-    "psutil; sys_platform == 'win32'",
+    "psutil; sys_platform == 'win32' or sys_platform == 'darwin'",
 ]
 
 [project.optional-dependencies]
@@ -25,6 +25,8 @@ dev = ["pytest"]
 [project.scripts]
 scam-win11 = "scam.win11:main"
 scam-win11-preflight = "scam.win11_acceptance:main"
+scam-macos = "scam.macos:main"
+scam-macos-preflight = "scam.win11_acceptance:macos_main"
 
 [tool.setuptools.packages.find]
 include = ["scam*"]

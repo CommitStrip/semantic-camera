@@ -10,6 +10,7 @@ def startup_checks(root, *, module_available=None, config_path=None):
     from .platform import find_ffmpeg
     from .model_registry import bundled_detector_path
     from .ui_assets import REQUIRED_FILES
+    from .win11_launcher import resolve_detector_model_path
     def installed(name):
         try:
             return importlib.util.find_spec(name) is not None
@@ -38,7 +39,8 @@ def startup_checks(root, *, module_available=None, config_path=None):
                   bundled_detector_path(Path(sys.executable).parent)]
         model_ok = any(Path(p).is_file() for p in models)
     else:
-        model_ok = all(Path(p).is_file() for p in models)
+        paths = map(resolve_detector_model_path, models)
+        model_ok = all(p and Path(p).is_file() for p in paths)
     check('detector_model', model_ok, '检测模型文件存在性（不代表推理验证通过）')
     try:
         from .vus_runtime import bundled_root, verify_bundled

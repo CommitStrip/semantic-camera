@@ -341,7 +341,11 @@ function donePanel() {
     color: 'var(--ok)' } }, icon('check-check', 'lg')),
   h('div', { style: { fontWeight: '600' }, text: t('devicesAdd.doneTitle') }),
   h('div.faint', { style: { fontSize: '12px' },
-    text: t('devicesAdd.doneHint', { name: nameValue || '—' }) }));
+    text: t('devicesAdd.doneHint', { name: nameValue || '—' }) }),
+  created && created.camera && created.camera.restart_required === true
+    ? h('div.hint', { 'data-testid': 'device-add-restart-hint' }, icon('info', 'sm'),
+      h('span', { text: t('settings.restartRequired') }))
+    : null);
 }
 
 let dialogRef = null;

@@ -32,7 +32,8 @@ def models_root():
     base = os.environ.get("LOCALAPPDATA") or os.environ.get("XDG_DATA_HOME")
     if base:
         return Path(base) / "semantic-camera" / "models"
-    return Path.home() / ".local" / "share" / "semantic-camera" / "models"
+    from .platform import app_data_dir
+    return Path(app_data_dir()) / "models"
 
 
 #: 已知模型清单。只收录实测过或正在使用的；未实测的精度不写。
@@ -91,6 +92,8 @@ CATALOG = {
 #: 用户被要求手填路径。这里只留一处真值。
 BUNDLED_DETECTOR = "rtmdet-n-person"
 BUNDLED_DETECTOR_FILE = "rtmdet-n-person.onnx"
+BUNDLED_DETECTOR_REF = "@bundled/" + BUNDLED_DETECTOR_FILE
+MACOS_BACKEND_LAYOUT = ("Contents", "Resources", "backend")
 
 
 def bundled_detector_path(base):
