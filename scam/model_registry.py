@@ -92,6 +92,7 @@ CATALOG = {
 #: 用户被要求手填路径。这里只留一处真值。
 BUNDLED_DETECTOR = "rtmdet-n-person"
 BUNDLED_DETECTOR_FILE = "rtmdet-n-person.onnx"
+BUNDLED_DETECTOR_REF = "@bundled/" + BUNDLED_DETECTOR_FILE
 
 
 def bundled_detector_path(base):

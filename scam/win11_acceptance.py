@@ -19,6 +19,7 @@ import sys
 from .config import load_venue, validate_venue
 from .editions import MACOS_WORKSTATION, WIN11_WORKSTATION
 from .platform import app_data_dir, find_ffmpeg
+from .win11_launcher import resolve_detector_model_path
 
 
 SCHEMA = "scam.win11-preflight/v1"
@@ -95,7 +96,8 @@ def collect_preflight(config_path=None, *, current_platform=None,
                     venue, dict) else []:
                 detector = camera.get("detector") or {}
                 engine = detector.get("engine")
-                model = detector.get("model") if engine == "onnx" else None
+                model = (resolve_detector_model_path(detector.get("model"))
+                         if engine == "onnx" else None)
                 cameras.append({
                     "id": camera.get("id"),
                     "source_kind": camera.get("source_kind", "unspecified"),

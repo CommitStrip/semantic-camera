@@ -1017,20 +1017,7 @@ def desktop_main(argv, *, edition=None, runtime_main=None,
                     kwargs["stop_event"] = stop_event
                 if "default_model_path" in parameters:
                     from .win11_launcher import bundled_model_path
-                    default_model = bundled_model_path()
-                    if default_model is None:
-                        # 嵌套后端的_MEIPASS位于_internal；仅正式安装根的
-                        # 标准models锚点补查，不搜索任意父目录或改变cwd。
-                        from .config import _frozen_install_root
-                        try:
-                            from .model_registry import bundled_detector_path
-                            candidate = bundled_detector_path(
-                                _frozen_install_root())
-                            if candidate.is_file():
-                                default_model = str(candidate)
-                        except ValueError:
-                            pass  # 普通源码/未打包安装：保持无预填的诚实行为。
-                    kwargs["default_model_path"] = default_model
+                    kwargs["default_model_path"] = bundled_model_path()
             except (TypeError, ValueError):
                 kwargs = {}
             if recovery_requested and "recovery_source" not in kwargs:

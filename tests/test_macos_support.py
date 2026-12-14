@@ -302,17 +302,89 @@ def test_rtmdet_auto_providers_fall_back_to_cpu_on_inference_error(monkeypatch):
         strict.detect(frame)
 
 
-def test_stale_bundled_model_path_follows_moved_app(tmp_path, monkeypatch):
-    """应用移动后，配置里旧安装位置的随包模型路径改用当前随包模型，而不是报模型缺失。"""
+@pytest.mark.parametrize("configured_as",
+                         ["ref", "legacy-app", "custom", "relative", "custom-present"])
+def test_detector_plan_resolves_only_bundled_models(
+        tmp_path, monkeypatch, configured_as):
     from scam import detector_factory, win11_launcher
+    from scam.model_registry import BUNDLED_DETECTOR_FILE, BUNDLED_DETECTOR_REF
 
-    current = tmp_path / "new.app" / "_internal" / "models" / "rtmdet-n-person.onnx"
+    layout = ("Contents", "Resources", "backend", "_internal", "models",
+              BUNDLED_DETECTOR_FILE)
+    current = tmp_path.joinpath("new.app", *layout)
     current.parent.mkdir(parents=True)
-    current.write_bytes(b"not-a-real-model")
+    current.touch()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(win11_launcher.sys, "platform", "darwin")
     monkeypatch.setattr(win11_launcher, "bundled_model_path", lambda: str(current))
-    stale = str(tmp_path / "renamed-install" / "models" / "rtmdet-n-person.onnx")
-    plan = detector_factory.plan_detector(stale)
-    assert plan.issue != "detector_missing"
-    assert plan.model_path == str(current)
-    custom = detector_factory.plan_detector(str(tmp_path / "mine" / "rtmdet-n-person.onnx"))
-    assert custom.issue == "detector_missing"
+    detector = object()
+    monkeypatch.setattr(detector_factory, "load_detector",
+                        lambda path, **kw: detector)
+    configured_model = {
+        "ref": BUNDLED_DETECTOR_REF,
+        "legacy-app": str(tmp_path.joinpath("old.app", *layout)),
+        "custom": str(tmp_path / "operator" / "models" / BUNDLED_DETECTOR_FILE),
+        "relative": "models/" + BUNDLED_DETECTOR_FILE,
+        "custom-present": str(tmp_path / "mine" / "models" / BUNDLED_DETECTOR_FILE),
+    }[configured_as]
+    if configured_as == "custom-present":
+        custom = Path(configured_model)
+        custom.parent.mkdir(parents=True)
+        custom.touch()
+
+    plan = detector_factory.plan_detector(configured_model)
+    if configured_as in ("ref", "legacy-app"):
+        assert plan.ok and plan.detector is detector
+        assert plan.model_path == str(current)
+    elif configured_as == "custom-present":
+        assert plan.ok and plan.model_path == configured_model
+    else:
+        assert plan.issue == "detector_missing"
+        assert plan.model_path == configured_model
+
+
+def test_missing_bundled_model_is_not_preview_only(monkeypatch):
+    from scam import detector_factory, win11_launcher
+    from scam.model_registry import BUNDLED_DETECTOR_REF
+
+    monkeypatch.setattr(win11_launcher, "bundled_model_path", lambda: None)
+    plan = detector_factory.plan_detector(BUNDLED_DETECTOR_REF)
+    assert plan.capability == "detector_unavailable"
+    assert plan.issue == "detector_missing"
+
+
+def test_runtime_reports_missing_custom_model_without_loading_bundle(
+        tmp_path, monkeypatch):
+    from scam import detector_factory, win11_launcher
+    from scam.convergence_factory import build_runtime
+    from scam.model_registry import bundled_detector_path
+
+    bundled = bundled_detector_path(tmp_path / "app")
+    bundled.parent.mkdir(parents=True)
+    bundled.touch()
+    monkeypatch.setattr(win11_launcher, "bundled_model_path", lambda: str(bundled))
+    loaded = []
+    monkeypatch.setattr(detector_factory, "load_detector",
+                        lambda path, **kw: loaded.append(path))
+    custom = str(bundled_detector_path(tmp_path / "operator"))
+    camera = {"id": "cam", "source": "0",
+              "detector": {"engine": "onnx", "model": custom}}
+    runtime = build_runtime({"cameras": [camera]}, [camera],
+                            event_db=str(tmp_path / "events.db"))
+    try:
+        result = runtime._detection_factory(camera)
+        assert result.detector_plan.issue == "detector_missing"
+        assert result.detector_plan.model_path == custom
+        assert loaded == []
+    finally:
+        runtime.store.close()
+
+
+def test_frozen_camera_default_stores_bundle_ref(tmp_path, monkeypatch):
+    from scam import detector_factory, win11_launcher
+    from scam.model_registry import BUNDLED_DETECTOR_REF
+
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(win11_launcher, "bundled_model_path",
+                        lambda: str(tmp_path / "rtmdet-n-person.onnx"))
+    assert detector_factory.default_hybrid_detector_config()["model"] == BUNDLED_DETECTOR_REF

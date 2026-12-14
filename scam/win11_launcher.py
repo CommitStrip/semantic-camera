@@ -246,6 +246,12 @@ def bundled_model_path():
     # 源码运行：仓库根 = 本文件上一级目录的上一级（scam/ 的父目录）。
     candidates.append(os.path.dirname(os.path.dirname(
         os.path.abspath(__file__))))
+    if getattr(sys, "frozen", False):
+        from .config import _frozen_install_root
+        try:
+            candidates.append(_frozen_install_root())
+        except ValueError:
+            pass
     seen = set()
     for base in candidates:
         if not base or base in seen:
@@ -258,6 +264,26 @@ def bundled_model_path():
         if os.path.isfile(candidate):
             return candidate
     return None
+
+
+def resolve_detector_model_path(model):
+    """Resolve explicit bundle refs and old macOS app paths; never guess custom weights."""
+    from pathlib import Path
+    from .model_registry import BUNDLED_DETECTOR_FILE, BUNDLED_DETECTOR_REF
+
+    if model == BUNDLED_DETECTOR_REF:
+        return bundled_model_path()
+    if (model and isinstance(model, (str, Path)) and sys.platform == "darwin"
+            and not os.path.isfile(model)):
+        path = Path(model)
+        suffix = ("Contents", "Resources", "backend", "_internal", "models",
+                  BUNDLED_DETECTOR_FILE)
+        if (path.is_absolute() and ".." not in path.parts
+                and len(path.parts) > len(suffix)
+                and path.parts[-len(suffix):] == suffix
+                and path.parts[-len(suffix) - 1].endswith(".app")):
+            return bundled_model_path() or model
+    return model
 
 
 def build_parser():

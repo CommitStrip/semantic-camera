@@ -492,6 +492,8 @@ def _config_folder(state):
 def setup_mode_payload(state):
     """配置模式的只读信息：不含密钥，也不回显配置文件的绝对路径。"""
     from .cloud_presets import VERIFIED_AT, public_presets
+    from .model_registry import BUNDLED_DETECTOR_REF
+    from .win11_launcher import bundled_model_path
     prefill = prefill_from_venue(state.existing_venue)
     if state.reconfigure and isinstance(state.existing_venue, dict):
         l3 = state.existing_venue.get("l3")
@@ -506,6 +508,10 @@ def setup_mode_payload(state):
         "reconfigure": bool(state.reconfigure),
         "ffmpeg_available": bool(state.ffmpeg_available),
         "default_model": state.default_model_path or "",
+        "default_model_ref": (BUNDLED_DETECTOR_REF
+                              if state.default_model_path
+                              and state.default_model_path == bundled_model_path()
+                              else ""),
         "next_url": state.handoff_url or "",
         "config_dir_available": bool(folder and os.path.isdir(folder)),
         "prefill": prefill,

@@ -25,3 +25,9 @@ python packaging/build_macos.py --dmg
 ```bash
 SEMANTIC_CAMERA_PYTHON="$PWD/.venv/bin/python" open dist/macos/SemanticCamera.app
 ```
+
+## 检测模型配置
+
+向导和打包版工作台为内置检测模型保存 `@bundled/rtmdet-n-person.onnx`，
+移动或重命名 `.app` 后仍从当前安装包加载。若将 `detector.model` 改为自选文件路径，
+该文件缺失时会报告检测不可用，不会用同名内置权重代替。
