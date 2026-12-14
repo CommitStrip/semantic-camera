@@ -8,6 +8,7 @@ import { t } from '../copy.js';
 import { cameraStatusOf } from '../lib/states.js';
 import { clock } from '../lib/format.js';
 import { cameraLabel } from '../lib/cameras.js';
+import { startMjpeg } from '../lib/mjpeg.js';
 
 /**
  * @param {{camera: object, frameUrl?: string, hasFrame?: boolean,
@@ -47,8 +48,9 @@ export function cameraTile(options) {
   const hasFrame = online && opts.hasFrame !== false && Boolean(initialSrc);
   if (hasFrame) {
     const usingStream = Boolean(streamUrl);
+    const managedStream = usingStream && opts.managedStream;
     const img = h('img', {
-      src: initialSrc,
+      src: managedStream ? null : initialSrc,
       alt: '',
       loading: 'lazy',
       decoding: 'async',
@@ -56,12 +58,14 @@ export function cameraTile(options) {
         stream: usingStream ? 'mjpeg' : 'snapshot',
         ...(frameUrl ? { fallbackUrl: frameUrl } : {}),
         ...(streamUrl ? { streamUrl } : {}),
+        ...(managedStream ? { managedStream: 'true' } : {}),
       },
       style: { position: 'absolute', inset: '0', width: '100%',
         height: '100%', objectFit: 'cover' },
     });
     let fellBack = false;
     img.addEventListener('error', () => {
+      if (img.dataset.stream === 'closed') return;
       if (!fellBack && img.dataset.stream === 'mjpeg' && frameUrl) {
         fellBack = true;
         img.dataset.stream = 'snapshot';
@@ -76,6 +80,7 @@ export function cameraTile(options) {
       message.hidden = false;
     });
     feed.appendChild(img);
+    if (managedStream) startMjpeg(img);
     if (camera.stalled || status === 'stalled') {
       message.appendChild(h('span.tag.warn', {
         style: { background: 'rgba(20,20,20,.7)' },

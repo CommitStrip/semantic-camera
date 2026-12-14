@@ -35,3 +35,9 @@ SEMANTIC_CAMERA_PYTHON="$PWD/.venv/bin/python" open dist/macos/SemanticCamera.ap
 用独立命令检查打包版时，必须指定目标应用路径（也支持移动或改名后的包）：
 `scam-macos-preflight --app-bundle "/path/to/SemanticCamera.app"`。
 不指定时只检查当前运行环境，不会借用其他安装包的权重。预检不会运行检测或验证精度。
+
+## 排查原生预览
+
+用 `defaults write com.semantic-camera.desktop WebInspectorEnabled -bool true`
+启用原生 Web Inspector，重启应用后附加并停用缓存，再刷新首页捕获初始请求。
+验证切页是否释放视频连接时，以后端的活动 TCP 连接为准，而不只看画面是否恢复。

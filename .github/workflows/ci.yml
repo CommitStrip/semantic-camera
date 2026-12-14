@@ -103,6 +103,11 @@ jobs:
           pip install -e ".[detect,vision,dev]"
       - name: Run macOS support & hardening tests
         run: python -m pytest tests/test_macos_support.py tests/test_editions.py tests/test_win11_entry.py tests/test_backend_hardening.py tests/test_stream_desktop_local_engine.py -v
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Test cancellable camera preview
+        run: node --test tests/mjpeg_reader.mjs
       - name: Verify macOS deploy scripts & Swift WKWebView shell build
         run: |
           bash -n deploy/install-macos.sh

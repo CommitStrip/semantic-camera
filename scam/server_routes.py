@@ -284,7 +284,8 @@ def _get_video_stream(h, path):
         limit = 0
     h._serve_video_stream(
         camera_id, width=width, fps=fps,
-        max_frames=(limit if limit > 0 else None))
+        max_frames=(limit if limit > 0 else None),
+        framed=_q1(query, "format") == "framed")
 
 
 def _get_environment(h, path):
