@@ -102,6 +102,7 @@ class _CacheRuntime:
 
     def health_snapshot(self):
         return {
+            "detection_queue_depth": {"front": 2},
             "maintenance": dict(self._maintenance),
             "storage_usage": dict(self._usage),
             "retention_days": dict(self._retention),
@@ -212,6 +213,7 @@ def test_health_exposes_cached_usage_and_maintenance(tmp_path):
     assert payload["maintenance"]["confirmation_token"] == "tok-1"
     assert payload["maintenance"]["pending_events"] == 12
     assert payload["maintenance"]["total_events"] == 50
+    assert payload["detection_queue_depth"] == {"front": 2}
     assert payload["retention_days"] == {"front": 30.0}
 
 

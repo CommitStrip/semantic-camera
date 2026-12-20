@@ -23,12 +23,12 @@ class OneShotAdapter:
             camera_id=camera_id, run_id="run1", kind="motion",
             observed_at=ts, frame_id="f-%s" % camera_id)]
 
-    def read(self):
+    def read_frame(self):
         if not self._batch:
-            return False, []
+            return False, None, [], None
         batch = self._batch
         self._batch = []
-        return True, batch
+        return True, "frame", batch, batch[0].observed_at
 
     def close(self):
         pass
@@ -47,22 +47,24 @@ class FailingDetector:
 def _wait_open(runtime, count, timeout=60.0):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        if len(runtime.store.list_open_events()) >= count:
-            return len(runtime.store.list_open_events())
+        status = runtime.status()
+        if status["open_events"] >= count and len(status["errors"]) >= count:
+            return status["open_events"]
         time.sleep(0.01)
-    return len(runtime.store.list_open_events())
+    return runtime.status()["open_events"]
 
 
 def test_two_cameras_both_open_events_under_fallback(tmp_path):
     """两路相机并发批量投影 + 检测异常回退，必须都建成事件且不死锁。"""
     adapters = {
         "cam1": OneShotAdapter("cam1", 1000.0),
-        "cam2": OneShotAdapter("cam2", 2000.0),
+        "cam2": OneShotAdapter("cam2", 1001.0),
     }
     runtime = ConvergenceRuntime(
         [{"id": "cam1", "source": "synthetic"},
          {"id": "cam2", "source": "synthetic"}],
         event_db=str(tmp_path / "events.db"),
+        clock=lambda: 1001.0,
         adapter_factory=lambda camera: adapters[camera["id"]],
         detection_factory=lambda camera: CameraDetection(
             camera, FailingDetector()))
@@ -70,8 +72,10 @@ def test_two_cameras_both_open_events_under_fallback(tmp_path):
     try:
         opened = _wait_open(runtime, 2)
         assert opened == 2, (
-            "等待 20 秒后只有 %d 个开放事件；errors=%s"
+            "等待 60 秒后只有 %d 个开放事件；errors=%s"
             % (opened, runtime.status()["errors"]))
+        assert {e["camera"] for e in runtime.status()["errors"]
+                if e["stage"] == "detect" and e["error"] == "RuntimeError"} == set(adapters)
     finally:
         runtime.stop()
 

@@ -51,12 +51,61 @@ def _runtime(tmp_path, observations, camera="cam1", **kwargs):
     return runtime, adapter
 
 
+def test_health_reads_only_committed_camera_state(tmp_path):
+    runtime, _ = _runtime(tmp_path, [])
+    started = threading.Event()
+    done = threading.Event()
+    result = {}
+
+    def read_health():
+        started.set()
+        result.update(runtime.health_snapshot())
+        done.set()
+
+    reader = threading.Thread(target=read_health)
+    try:
+        with pytest.raises(ValueError, match="abort"):
+            with runtime._project_lock, runtime.store.transaction():
+                list(runtime.projector.observe_in_transaction(_obs()))
+                reader.start()
+                assert started.wait(5)
+                assert not done.wait(0.1)
+                raise ValueError("abort")
+        assert done.wait(5)
+        assert result["open_events"] == result["maintenance"]["total_events"] == 0
+    finally:
+        if reader.ident is not None:
+            reader.join(5)
+        runtime.stop()
+
+
+def test_failed_candidate_update_does_not_block_next_camera(tmp_path):
+    runtime, _ = _runtime(tmp_path, [], clock=lambda: 1000.0)
+    try:
+        runtime.store.conn.execute(
+            "CREATE TRIGGER reject_hint BEFORE INSERT ON candidate_hints "
+            "BEGIN SELECT RAISE(ABORT, 'reject'); END")
+        hint = dict(hint_id="h", candidate_ref="c", camera_id="cam1",
+                    run_id="r", zone_id="z", rule_ref="rule",
+                    first_detected_at=999, observed_at=1000, threshold_s=3)
+        detection = SimpleNamespace(candidate_transitions=lambda: [],
+                                    due_hints=lambda *a, **kw: [hint])
+        runtime._sync_candidate_hints("cam1", detection, "r", 1000, {})
+        assert runtime.status()["errors"][-1]["error"] == "IntegrityError"
+        assert not runtime.store.conn.in_transaction
+        runtime._project_batch([_obs(camera="cam2")])
+        event = runtime.store.get_open_event("cam2")
+        assert runtime.store.notifications_of(event["event_id"])
+    finally:
+        runtime.stop()
+
+
 def test_pure_motion_creates_event_and_initial_notification(tmp_path):
-    runtime, _ = _runtime(tmp_path, [[_obs(t=1000.0)]])
+    runtime, _ = _runtime(tmp_path, [[_obs(t=1000.0)]], clock=lambda: 1000.0)
     runtime.start()
     deadline = time.monotonic() + 3.0
     while time.monotonic() < deadline:
-        if runtime.store.list_open_events():
+        if runtime.status()["open_events"]:
             break
         time.sleep(0.01)
     events = runtime.store.list_open_events()
@@ -321,9 +370,8 @@ def test_stop_closes_all_events_across_cameras(tmp_path):
         [{"id": "cam1", "source": "synthetic"},
          {"id": "cam2", "source": "synthetic"}],
         event_db=str(tmp_path / "events.db"),
-        # 静默期拉长到远超测试时长：否则事件可能在等到之前就被正常关闭，
-        # 测试读到 0 个开放事件而误判为"没产出"。这是消除竞态，不是放宽断言。
-        quiesce_s=300.0,
+        clock=lambda: 2000.0,
+        quiesce_s=1200.0,
         adapter_factory=lambda camera: adapters[camera["id"]])
     runtime.start()
     # 全量并行负载下相机线程可能慢于数秒（实测满负载跑全套时，两路相机建
@@ -331,7 +379,7 @@ def test_stop_closes_all_events_across_cameras(tmp_path):
     # 最终断言**：超时仍失败，并给出可定位的原因（慢 vs 丢事件）。
     deadline = time.monotonic() + 90.0
     while time.monotonic() < deadline:
-        if len(runtime.store.list_open_events()) == 2:
+        if runtime.status()["open_events"] == 2:
             break
         time.sleep(0.01)
     open_now = runtime.store.list_open_events()

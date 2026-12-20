@@ -110,6 +110,8 @@ def _get_health(h):
             except Exception as exc:  # noqa: BLE001
                 full = {"state": "unavailable", "error": type(exc).__name__}
             if isinstance(full, dict):
+                if isinstance(full.get("detection_queue_depth"), dict):
+                    payload["detection_queue_depth"] = full["detection_queue_depth"]
                 if isinstance(full.get("maintenance"), dict):
                     entry = dict(full["maintenance"])
                     if "total_events" not in entry:
