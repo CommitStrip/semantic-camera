@@ -48,7 +48,9 @@ def _wait_open(runtime, count, timeout=60.0):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         status = runtime.status()
-        if status["open_events"] >= count and len(status["errors"]) >= count:
+        failed = {e["camera"] for e in status["errors"]
+                  if e["stage"] == "detect" and e["error"] == "RuntimeError"}
+        if status["open_events"] >= count and len(failed) >= count:
             return status["open_events"]
         time.sleep(0.01)
     return runtime.status()["open_events"]
