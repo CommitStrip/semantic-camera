@@ -21,6 +21,10 @@ python packaging/build_macos.py
 python packaging/build_macos.py --dmg
 ```
 
+## 发布与签名
+
+当前构建脚本只做 ad-hoc 签名，生成的 `.dmg` 用于开发和受控测试，不是可公开分发的发布包。公开分发前，需要用 Developer ID Application 签署所有可执行文件、启用 Hardened Runtime 并加入可信时间戳；随后用 Apple `notarytool` 公证、staple 票据，并在干净的 Mac 上通过 Gatekeeper 验证。单独通过 `codesign --verify` 不代表 Gatekeeper 会接受该应用。
+
 开发模式直接运行壳（指向本机 `.venv`）：
 ```bash
 SEMANTIC_CAMERA_PYTHON="$PWD/.venv/bin/python" open dist/macos/SemanticCamera.app

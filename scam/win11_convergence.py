@@ -143,6 +143,7 @@ class ConvergenceRuntime:
     """单进程 Win11 收敛运行时：每相机一个采集线程，唯一投影器写事件。"""
 
     FRAME_SEQ_BOOK_LIMIT = 4096
+    ERROR_HISTORY_LIMIT = 256
 
     def __init__(self, cameras, *, event_db, stop_event=None, merge_gap_s=10.0,
                  quiesce_s=30.0, adapter_factory=None, clock=time.time,
@@ -218,6 +219,8 @@ class ConvergenceRuntime:
         self._aux_threads = []
         self.aux_stop_timeout_s = 30.0
         self._errors = []
+        self._error_count_total = 0
+        self._error_history_dropped = 0
         self._lock = threading.Lock()
         self._project_lock = threading.RLock()
         self._quiet_pending = {}
@@ -339,13 +342,20 @@ class ConvergenceRuntime:
                 if owns_boundary and conn.in_transaction:
                     conn.rollback()
 
+    def _append_error_locked(self, camera_id, stage, exc):
+        if len(self._errors) >= self.ERROR_HISTORY_LIMIT:
+            del self._errors[0]
+            self._error_history_dropped += 1
+        self._errors.append({
+            "camera": camera_id,
+            "stage": stage,
+            "error": exc if isinstance(exc, str) else type(exc).__name__,
+        })
+        self._error_count_total += 1
+
     def _record_error(self, camera_id, stage, exc):
         with self._lock:
-            self._errors.append({
-                "camera": camera_id,
-                "stage": stage,
-                "error": exc if isinstance(exc, str) else type(exc).__name__,
-            })
+            self._append_error_locked(camera_id, stage, exc)
 
     def _recoverable_cameras(self, own_cameras):
         busy = {row[0] for row in self.store.conn.execute(
@@ -1843,8 +1853,7 @@ class ConvergenceRuntime:
             if summary["errors"]:
                 self._maintenance["last_error"] = summary["errors"][-1]
             for error in summary["errors"]:
-                self._errors.append({"camera": None, "stage": "maintenance",
-                                     "error": error})
+                self._append_error_locked(None, "maintenance", error)
         return summary
 
     def _event_object_facts(self, event_id, camera_id, run_id,
@@ -2215,6 +2224,8 @@ class ConvergenceRuntime:
     def status(self):
         with self._lock:
             errors = list(self._errors)
+            error_count_total = self._error_count_total
+            error_history_dropped = self._error_history_dropped
             maintenance = dict(self._maintenance)
         with self._project_lock:
             open_events = len(self.store.list_open_events()) if not self._closed else 0
@@ -2225,6 +2236,8 @@ class ConvergenceRuntime:
             "cameras": len(self.cameras),
             "threads_alive": sum(1 for t in self._threads if t.is_alive()),
             "errors": errors,
+            "error_count_total": error_count_total,
+            "error_history_dropped": error_history_dropped,
             "unassociated_observations": self._unassociated,
             "recovered_open_events": self.recovered_open_events,
             "detection_dropped": self._detection_dropped,

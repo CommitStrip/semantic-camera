@@ -51,6 +51,23 @@ def _runtime(tmp_path, observations, camera="cam1", **kwargs):
     return runtime, adapter
 
 
+def test_runtime_error_history_is_bounded_and_reports_dropped_count(tmp_path):
+    runtime, _ = _runtime(tmp_path, [])
+    limit = runtime.ERROR_HISTORY_LIMIT
+    try:
+        for index in range(limit + 5):
+            runtime._record_error("cam1", "test", "error-%d" % index)
+
+        status = runtime.status()
+        assert len(status["errors"]) == limit
+        assert status["errors"][0]["error"] == "error-5"
+        assert status["errors"][-1]["error"] == "error-%d" % (limit + 4)
+        assert status["error_count_total"] == limit + 5
+        assert status["error_history_dropped"] == 5
+    finally:
+        runtime.stop()
+
+
 def test_health_reads_only_committed_camera_state(tmp_path):
     runtime, _ = _runtime(tmp_path, [])
     started = threading.Event()
