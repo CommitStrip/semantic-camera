@@ -1,0 +1,121 @@
+name: macOS Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-notarize:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: macos-15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Require tag commit to be on main
+        run: |
+          git fetch origin main --no-tags
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+
+      - name: Validate release tag and required signing credentials
+        env:
+          MACOS_CERTIFICATE_P12_BASE64: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          APPLE_API_KEY_P8_BASE64: ${{ secrets.APPLE_API_KEY_P8_BASE64 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+        run: python -m scam.macos_release --check-credentials --tag "$GITHUB_REF_NAME"
+
+      - name: Install build dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[detect,vision]" pyinstaller
+          brew list ffmpeg >/dev/null 2>&1 || brew install ffmpeg
+          python scripts/fetch_models.py --model rtmdet-n-person
+
+      - name: Checkout pinned VUS source for vendoring
+        run: |
+          vus_commit="$(python -c 'from scripts.vendor_vus import TESTED_COMMIT; print(TESTED_COMMIT)')"
+          vus_checkout="$RUNNER_TEMP/video-understanding-skill"
+          git clone --filter=blob:none --no-checkout \
+            https://github.com/CommitStrip/video-understanding-skill.git "$vus_checkout"
+          git -C "$vus_checkout" checkout --quiet --detach "$vus_commit"
+          test "$(git -C "$vus_checkout" rev-parse HEAD)" = "$vus_commit"
+
+      - name: Build arm64 app
+        env:
+          SCAM_VUS_SOURCE_ROOT: ${{ runner.temp }}/video-understanding-skill/vus
+        run: |
+          test "$(uname -m)" = "arm64"
+          python packaging/build_macos.py
+          plutil -lint dist/macos/SemanticCamera.app/Contents/Info.plist
+
+      - name: Sign, notarize, staple, and verify
+        env:
+          MACOS_CERTIFICATE_P12_BASE64: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          APPLE_API_KEY_P8_BASE64: ${{ secrets.APPLE_API_KEY_P8_BASE64 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+        run: |
+          python -m scam.macos_release \
+            --app dist/macos/SemanticCamera.app \
+            --tag "$GITHUB_REF_NAME"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-release-assets
+          path: dist/macos/SemanticCamera-*.dmg*
+          if-no-files-found: error
+          retention-days: 1
+
+  create-draft-release:
+    needs: build-and-notarize
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos-release-assets
+          path: release-assets
+
+      - name: Create or update draft release with verified Mac assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          dmg="$(find release-assets -maxdepth 2 -type f -name '*.dmg' -print -quit)"
+          test -n "$dmg"
+          checksum="${dmg}.sha256"
+          test -f "$dmg"
+          test -f "$checksum"
+          (cd "$(dirname "$dmg")" && sha256sum --check "$(basename "$checksum")")
+          if gh release view "$tag" --json isDraft --jq '.isDraft' >/tmp/release-is-draft 2>/dev/null; then
+            if [[ "$(cat /tmp/release-is-draft)" != "true" ]]; then
+              echo "Refusing to modify an already-published release: $tag" >&2
+              exit 1
+            fi
+            gh release upload "$tag" "$dmg" "$checksum" --clobber
+          else
+            gh release create "$tag" "$dmg" "$checksum" \
+              --draft \
+              --generate-notes \
+              --title "Semantic Camera ${tag}"
+          fi

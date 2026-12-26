@@ -134,70 +134,75 @@ def _run_runtime_once(run_runtime, args, *, edition):
         return run_runtime(args, edition=edition)
     return run_runtime(args)
 
-@single_instance
-def main(argv=None):
-    error = platform_error(WIN11_WORKSTATION)
+def run_workstation_main(
+    argv,
+    *,
+    edition,
+    log_prefix,
+    platform_error_fn=None,
+    setup_fn=None,
+    bundled_model_fn=None,
+    runtime_fn=None,
+):
+    """共享值守工作站入口（Win11 / macOS 共用，避免两套入口漂移）。"""
+    check_platform = platform_error_fn or platform_error
+    do_setup = setup_fn or run_first_use_setup
+    get_bundled = bundled_model_fn or bundled_model_path
+    do_runtime = runtime_fn or run_runtime
+
+    error = check_platform(edition)
     if error:
-        print(f"[Win11] {error}")
+        print(f"[{log_prefix}] {error}")
         return 2
     args = list(sys.argv[1:] if argv is None else argv)
     if "--help" in args or "-h" in args:
-        return run_runtime(args, edition=WIN11_WORKSTATION.key)
+        return do_runtime(args, edition=edition.key)
 
     # C152：桌面壳模式——由外壳持有窗口；后端只讲 stdio 协议，不打开浏览器。
     if "--desktop" in args:
         from .win11_desktop import desktop_main
         return desktop_main([a for a in args if a != "--desktop"],
-                            edition=WIN11_WORKSTATION.key)
+                            edition=edition.key)
 
-    # 回环边界（本产品入口层，先于数据库/相机/工作台）：Win11 工作台只在本机
+    # 回环边界（本产品入口层，先于数据库/相机/工作台）：工作台只在本机
     # 回环上监听，任何其它 --host 取值一律拒绝——不依赖外部改造，也不引入
     # 鉴权系统。重复或混用写法同样拒绝：否则入口校验的值与运行时最终采用的
     # 最后一个值不一致，等于绕过校验。
     try:
         host, args = extract_host_args(args)
     except HostArgsNotAllowed:
-        print("[Win11] 拒绝启动：--host 只能出现一次，且不能混用 --host X 与"
+        print(f"[{log_prefix}] 拒绝启动：--host 只能出现一次，且不能混用 --host X 与"
               " --host=X；请只保留一处或去掉该参数。")
         return 5
     except HostNotAllowed:
-        print("[Win11] 拒绝启动：工作台只允许绑定 127.0.0.1；局域网 IP、"
+        print(f"[{log_prefix}] 拒绝启动：工作台只允许绑定 127.0.0.1；局域网 IP、"
               "0.0.0.0、主机名、IPv6（::1 暂不支持）等取值一律拒绝，"
               "也不会打开数据库或相机。")
         return 5
 
-    default_config = WIN11_WORKSTATION.default_config()
+    default_config = edition.default_config()
     if not _has_config_arg(args):
         args = ["--config", default_config, *args]
     config_path = _config_arg_value(args, default_config)
-    # 保存后同一个浏览器窗口要切到主界面：地址取运行时真正会监听的端口。
-    # 第 36 轮：用探测到的实际可绑端口，而不是参数里的默认值——
-    # 8600 被占用时工作台会顺延，向导必须跟着顺延后的端口走。
     handoff_port = _workbench_port_for_handoff(args)
     handoff_url = "http://127.0.0.1:%d/" % handoff_port
-    # 第 37 轮：跳转地址以工作台绑定成功后发布的 runtime.json 为准；
-    # 上面的探测值只是向导期的兜底提示。expected_pid 确保只认本次实例。
     from .instance_lock import entry_root as _entry_root
     handoff_root = _entry_root(args)
     handoff_pid = os.getpid()
-    # 配置修改向导：显式要求时打开，预填当前配置并允许覆盖。
-    # 与首次配置分开处理，首次路径的"绝不覆盖"语义保持不变。
+
     if _wants_reconfigure(args):
         existing = None
         if os.path.isfile(config_path):
             try:
-                # 第 47 轮：与运行时同一读取口径（容忍 BOM）。此前这里用
-                # utf-8，带 BOM 的合法档案会被当成不可读，编辑保存返回
-                # E-W11-004。
                 from .config import read_venue_json
                 existing = read_venue_json(config_path)
             except (OSError, ValueError):
                 existing = None
         try:
-            ok = run_first_use_setup(
+            ok = do_setup(
                 config_path, **_setup_kwargs(
-                    run_first_use_setup,
-                    default_model_path=bundled_model_path(),
+                    do_setup,
+                    default_model_path=get_bundled(),
                     reconfigure=True, existing_venue=existing,
                     handoff_url=handoff_url,
                     runtime_root=handoff_root,
@@ -207,33 +212,43 @@ def main(argv=None):
             report_error("E-W11-002")
             ok = False
         if not ok:
-            print("[Win11] 未完成配置修改，值守未启动")
+            print(f"[{log_prefix}] 未完成配置修改，值守未启动")
             return 1
     if not os.path.isfile(config_path):
-        print("[Win11] 尚未配置摄像头，正在打开本机首次接入向导…")
-        # 发行包随附模型时预填路径；用户仍可清空并显式选择"仅预览、不告警"。
-        bundled = bundled_model_path()
+        print(f"[{log_prefix}] 尚未配置摄像头，正在打开本机首次接入向导…")
+        bundled = get_bundled()
         try:
-            configured = run_first_use_setup(
+            configured = do_setup(
                 config_path, **_setup_kwargs(
-                    run_first_use_setup,
+                    do_setup,
                     default_model_path=bundled,
                     handoff_url=handoff_url,
                     runtime_root=handoff_root,
                     expected_pid=handoff_pid))
         except Exception:                          # noqa: BLE001
-            # 向导异常原文可能夹带路径或凭据：只报固定错误码。
             from .win11_launcher import report_error
             report_error("E-W11-002")
             configured = False
         if not configured:
-            # 用户取消或向导异常：保持既有退出码契约（1），异常只留固定错误码
-            print("[Win11] 未完成摄像头配置，值守未启动")
+            print(f"[{log_prefix}] 未完成摄像头配置，值守未启动")
             return 1
     if "--legacy" in args:
-        print("[Win11] 旧版运行链已移除，请直接使用默认 Win11 收敛入口。")
+        print(f"[{log_prefix}] 旧版运行链已移除，请直接使用默认收敛入口。")
         return 2
-    return _run_runtime_once(run_runtime, args, edition=WIN11_WORKSTATION.key)
+    return _run_runtime_once(do_runtime, args, edition=edition.key)
+
+
+@single_instance
+def main(argv=None):
+    return run_workstation_main(
+        argv,
+        edition=WIN11_WORKSTATION,
+        log_prefix="Win11",
+        platform_error_fn=platform_error,
+        setup_fn=run_first_use_setup,
+        bundled_model_fn=bundled_model_path,
+        runtime_fn=run_runtime,
+    )
 
 
 if __name__ == "__main__":

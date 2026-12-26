@@ -72,7 +72,7 @@ def spawn_managed(args, **kwargs):
 
 def cleanup_orphan_ffmpeg(root):
     """Only exact ffmpeg executable names with an output beneath this root."""
-    if sys.platform != 'win32':
+    if sys.platform not in ('win32', 'darwin'):
         return 0
     try:
         import psutil

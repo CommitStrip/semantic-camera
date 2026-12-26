@@ -151,12 +151,16 @@ def test_actual_bundled_lookup_prefills_standard_meipass_model(tmp_path,monkeypa
 
 def test_nested_backend_install_models_prefill_fallback(tmp_path,monkeypatch):
     import sys
+    from scam import win11_launcher
     from scam.win11_desktop import desktop_main
     root=tmp_path/'install';(root/'backend/_internal').mkdir(parents=True)
     exe=root/'backend/semantic-camera-backend.exe';exe.write_bytes(b'fixture')
     (root/'SemanticCamera.Desktop.dll').write_bytes(b'fixture')
     from scam.model_registry import bundled_detector_path
     model=bundled_detector_path(root);model.parent.mkdir();model.write_bytes(b'fixture')
+    source_model=bundled_detector_path(tmp_path/'source')
+    source_model.parent.mkdir(parents=True);source_model.write_bytes(b'source fixture')
+    monkeypatch.setattr(win11_launcher,'__file__',str(tmp_path/'source/scam/win11_launcher.py'))
     monkeypatch.setattr(sys,'frozen',True,raising=False)
     monkeypatch.setattr(sys,'executable',str(exe))
     monkeypatch.setattr(sys,'_MEIPASS',str(root/'backend/_internal'),raising=False)
@@ -166,6 +170,8 @@ def test_nested_backend_install_models_prefill_fallback(tmp_path,monkeypatch):
     assert desktop_main(['--config',str(tmp_path/'no-config.json')],edition='win11',
         setup_runner=setup,stdin=None)==0
     assert seen['default']==str(model)
+    model.unlink()
+    assert win11_launcher.bundled_model_path() is None
 
 
 def test_older_setup_runner_without_new_keyword_is_compatible(tmp_path):

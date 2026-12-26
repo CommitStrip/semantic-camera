@@ -13,6 +13,7 @@ from __future__ import annotations
 import os
 
 from . import model_jobs, model_registry
+from .win11_launcher import resolve_detector_model_path
 
 
 def _selected_name(venue):
@@ -123,7 +124,7 @@ def catalog_view(venue=None, *, with_jobs=True):
         det = cam.get("detector")
         if not isinstance(det, dict) or det.get("engine") != "onnx":
             continue
-        det_model = str(det.get("model") or "").strip()
+        det_model = resolve_detector_model_path(str(det.get("model") or "").strip())
         if not det_model or not os.path.isfile(det_model):
             continue
         base_name = os.path.basename(det_model)
@@ -361,4 +362,3 @@ def verify(name):
 def job_status(job_id):
     """任务快照；不存在返回 None。"""
     return model_jobs.snapshot(job_id)
-

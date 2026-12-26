@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import time
+import threading
 
 from scam.convergence_detection import CameraDetection
 from scam.observation import Observation
@@ -19,6 +19,7 @@ class FrameAdapter:
     run_id = "run1"
 
     def __init__(self):
+        self.exhausted = threading.Event()
         self.batches = [[Observation.build(
             camera_id="cam1", run_id="run1", kind="motion",
             observed_at=1000.0, frame_id="f1")], [Observation.build(
@@ -27,6 +28,7 @@ class FrameAdapter:
 
     def read_frame(self):
         if not self.batches:
+            self.exhausted.set()
             return False, None, [], None
         return True, "frame", self.batches.pop(0), 1000.0
 
@@ -40,13 +42,11 @@ def _zone():
                        "severity": "high"}]}
 
 
-def _wait(predicate, timeout=15.0):
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if predicate():
-            return True
-        time.sleep(0.01)
-    return False
+def _wait_for_decisions(runtime, adapter):
+    assert adapter.exhausted.wait(15)
+    assert runtime._drain_detection("cam1", timeout_s=15)
+    assert runtime.store.conn.execute(
+        "SELECT COUNT(*) FROM rule_decisions").fetchone()[0] >= 1, runtime.status()["errors"]
 
 
 def test_rule_creates_escalation_notification(tmp_path):
@@ -55,13 +55,12 @@ def test_rule_creates_escalation_notification(tmp_path):
         [{"id": "cam1", "source": "synthetic",
           "grid": {"rows": 18, "cols": 22}, "zones": [_zone()]}],
         event_db=str(tmp_path / "events.db"),
+        clock=lambda: 1000.0,
         adapter_factory=lambda _camera: adapter,
         detection_factory=lambda camera: CameraDetection(camera, Detector()))
     runtime.start()
     try:
-        assert _wait(lambda: runtime.store.conn.execute(
-            "SELECT COUNT(*) FROM rule_decisions").fetchone()[0] >= 1), (
-            "等待规则裁决超时；errors=%s" % (runtime.status()["errors"],))
+        _wait_for_decisions(runtime, adapter)
         event_id = runtime.store.list_open_events()[0]["event_id"]
         notifications = runtime.store.notifications_of(event_id)
         kinds = [row["kind"] for row in notifications]
@@ -82,13 +81,12 @@ def test_duplicate_rule_does_not_duplicate_notification(tmp_path):
         [{"id": "cam1", "source": "synthetic",
           "grid": {"rows": 18, "cols": 22}, "zones": [_zone()]}],
         event_db=str(tmp_path / "events.db"),
+        clock=lambda: 1000.0,
         adapter_factory=lambda _camera: adapter,
         detection_factory=lambda camera: CameraDetection(camera, Detector()))
     runtime.start()
     try:
-        assert _wait(lambda: runtime.store.conn.execute(
-            "SELECT COUNT(*) FROM rule_decisions").fetchone()[0] >= 1)
-        time.sleep(0.3)
+        _wait_for_decisions(runtime, adapter)
         event_id = runtime.store.list_open_events()[0]["event_id"]
         escalations = [row for row in runtime.store.notifications_of(event_id)
                        if row["kind"] == "escalation"]

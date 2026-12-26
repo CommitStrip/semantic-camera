@@ -16,8 +16,8 @@ from __future__ import annotations
 
 
 from .detector_base import (DEFAULT_SURVEILLANCE_CLASSES, NMS_IOU,
-                            label_indices_for, label_name, nms,
-                            session_options)
+                            create_ort_session, label_indices_for, label_name,
+                            nms, session_options)
 
 #: 默认置信度阈值。实测取舍（同一段真实画面，人工真值对照）：
 #: 0.20 → 漏检 0% 但空场景误报 99%；0.25 → 漏检 1% 误报 31%；
@@ -32,18 +32,13 @@ class RTMDet:
 
     def __init__(self, model_path, classes=None, conf=DEFAULT_CONF,
                  input_size=None, providers=None):
-        import onnxruntime as ort
-
         self.classes = list(classes or DEFAULT_SURVEILLANCE_CLASSES)
         self.conf = float(conf)
-        available = ort.get_available_providers()
-        if providers is None:
-            providers = (["CUDAExecutionProvider", "CPUExecutionProvider"]
-                         if "CUDAExecutionProvider" in available
-                         else ["CPUExecutionProvider"])
-        self.sess = ort.InferenceSession(str(model_path),
-                                         session_options(),
-                                         providers=list(providers))
+        self._model_path = model_path
+        self._allow_cpu_fallback = providers is None
+        self.sess = create_ort_session(
+            model_path, providers=providers, options=session_options()
+        )
         self.input_name = self.sess.get_inputs()[0].name
         shape = self.sess.get_inputs()[0].shape
         declared = (shape[2] if len(shape) >= 3
@@ -68,7 +63,26 @@ class RTMDet:
         if frame_bgr is None or getattr(frame_bgr, "size", 0) == 0:
             return []
         blob, scale, left, top = self._letterbox(frame_bgr)
-        outputs = self.sess.run(None, {self.input_name: blob})
+        try:
+            outputs = self.sess.run(None, {self.input_name: blob})
+        except Exception as exc:  # noqa: BLE001
+            if not self._allow_cpu_fallback:
+                raise
+            active = getattr(self.sess, "get_providers", lambda: [])()
+            if active == ["CPUExecutionProvider"]:
+                raise
+            import logging
+            logging.getLogger(__name__).warning(
+                "ORT 硬件推理失败（%s），自动回退 CPUExecutionProvider",
+                type(exc).__name__,
+            )
+            self._allow_cpu_fallback = False
+            self.sess = create_ort_session(
+                self._model_path,
+                providers=["CPUExecutionProvider"],
+                options=session_options(),
+            )
+            outputs = self.sess.run(None, {self.input_name: blob})
         dets = outputs[0][0]
         labels = outputs[1][0] if len(outputs) > 1 else None
         height, width = frame_bgr.shape[:2]

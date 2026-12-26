@@ -10,9 +10,13 @@
 <link rel="stylesheet" href="assets/base.css">
 <link rel="stylesheet" href="assets/layout.css">
 <link rel="stylesheet" href="assets/pages.css">
+<link rel="stylesheet" href="assets/macos.css">
 <script>
-  // 主题必须尽早应用，避免浅色模式下先闪一帧深色。
+  // 主题与平台必须尽早应用，避免浅色模式或 macOS 风格先闪一帧。
   (function () {
+    if (typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform || navigator.userAgent || '')) {
+      document.documentElement.setAttribute('data-platform', 'macos');
+    }
     var mode = 'system';
     try {
       var stored = localStorage.getItem('scam.ui.theme');

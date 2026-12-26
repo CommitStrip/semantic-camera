@@ -6,8 +6,10 @@
 
 from __future__ import annotations
 
+import sys
 import threading
 import time
+from contextlib import closing
 from types import SimpleNamespace
 
 import pytest
@@ -49,12 +51,78 @@ def _runtime(tmp_path, observations, camera="cam1", **kwargs):
     return runtime, adapter
 
 
+def test_runtime_error_history_is_bounded_and_reports_dropped_count(tmp_path):
+    runtime, _ = _runtime(tmp_path, [])
+    limit = runtime.ERROR_HISTORY_LIMIT
+    try:
+        for index in range(limit + 5):
+            runtime._record_error("cam1", "test", "error-%d" % index)
+
+        status = runtime.status()
+        assert len(status["errors"]) == limit
+        assert status["errors"][0]["error"] == "error-5"
+        assert status["errors"][-1]["error"] == "error-%d" % (limit + 4)
+        assert status["error_count_total"] == limit + 5
+        assert status["error_history_dropped"] == 5
+    finally:
+        runtime.stop()
+
+
+def test_health_reads_only_committed_camera_state(tmp_path):
+    runtime, _ = _runtime(tmp_path, [])
+    started = threading.Event()
+    done = threading.Event()
+    result = {}
+
+    def read_health():
+        started.set()
+        result.update(runtime.health_snapshot())
+        done.set()
+
+    reader = threading.Thread(target=read_health)
+    try:
+        with pytest.raises(ValueError, match="abort"):
+            with runtime._project_lock, runtime.store.transaction():
+                list(runtime.projector.observe_in_transaction(_obs()))
+                reader.start()
+                assert started.wait(5)
+                assert not done.wait(0.1)
+                raise ValueError("abort")
+        assert done.wait(5)
+        assert result["open_events"] == result["maintenance"]["total_events"] == 0
+    finally:
+        if reader.ident is not None:
+            reader.join(5)
+        runtime.stop()
+
+
+def test_failed_candidate_update_does_not_block_next_camera(tmp_path):
+    runtime, _ = _runtime(tmp_path, [], clock=lambda: 1000.0)
+    try:
+        runtime.store.conn.execute(
+            "CREATE TRIGGER reject_hint BEFORE INSERT ON candidate_hints "
+            "BEGIN SELECT RAISE(ABORT, 'reject'); END")
+        hint = dict(hint_id="h", candidate_ref="c", camera_id="cam1",
+                    run_id="r", zone_id="z", rule_ref="rule",
+                    first_detected_at=999, observed_at=1000, threshold_s=3)
+        detection = SimpleNamespace(candidate_transitions=lambda: [],
+                                    due_hints=lambda *a, **kw: [hint])
+        runtime._sync_candidate_hints("cam1", detection, "r", 1000, {})
+        assert runtime.status()["errors"][-1]["error"] == "IntegrityError"
+        assert not runtime.store.conn.in_transaction
+        runtime._project_batch([_obs(camera="cam2")])
+        event = runtime.store.get_open_event("cam2")
+        assert runtime.store.notifications_of(event["event_id"])
+    finally:
+        runtime.stop()
+
+
 def test_pure_motion_creates_event_and_initial_notification(tmp_path):
-    runtime, _ = _runtime(tmp_path, [[_obs(t=1000.0)]])
+    runtime, _ = _runtime(tmp_path, [[_obs(t=1000.0)]], clock=lambda: 1000.0)
     runtime.start()
     deadline = time.monotonic() + 3.0
     while time.monotonic() < deadline:
-        if runtime.store.list_open_events():
+        if runtime.status()["open_events"]:
             break
         time.sleep(0.01)
     events = runtime.store.list_open_events()
@@ -64,6 +132,34 @@ def test_pure_motion_creates_event_and_initial_notification(tmp_path):
     assert len(notifications) == 1
     assert notifications[0]["kind"] == "initial_fact"
     assert runtime.stop() == []
+
+
+def test_retention_write_conflict_does_not_block_detection_writes(tmp_path):
+    runtime, _ = _runtime(tmp_path, [], event_retention={"cam1": 1},
+                          clock=lambda: 90000.0)
+    try:
+        store = runtime.store
+        for t in (1000.0, 1001.0):
+            store.record_observation(_obs(t=t))
+        with closing(store.conn.execute("SELECT * FROM observations")) as reader:
+            reader.fetchone()
+            with EventStore(store.path) as other:
+                other.record_observation(_obs(t=1002.0))
+            result = runtime.run_maintenance(now=90000.0)
+            assert result["errors"] == ["gc:OperationalError"]
+            if sys.version_info >= (3, 11):
+                assert runtime.status()["maintenance"]["last_gc_sqlite_error"] == (
+                    "SQLITE_BUSY_SNAPSHOT")
+
+        runtime._project_batch([_obs(t=1003.0)])
+        event = store.get_open_event("cam1")
+        assert event is not None
+        runtime._handle_detection_outputs(
+            "cam1", None, [_obs(t=1004.0, kind="object")], [])
+        assert store.latest_observed_at("cam1", "run1") == 1004.0
+        assert store.notifications_of(event["event_id"])
+    finally:
+        runtime.stop()
 
 
 def test_no_second_writer_and_shutdown_closes_events(tmp_path):
@@ -291,9 +387,8 @@ def test_stop_closes_all_events_across_cameras(tmp_path):
         [{"id": "cam1", "source": "synthetic"},
          {"id": "cam2", "source": "synthetic"}],
         event_db=str(tmp_path / "events.db"),
-        # 静默期拉长到远超测试时长：否则事件可能在等到之前就被正常关闭，
-        # 测试读到 0 个开放事件而误判为"没产出"。这是消除竞态，不是放宽断言。
-        quiesce_s=300.0,
+        clock=lambda: 2000.0,
+        quiesce_s=1200.0,
         adapter_factory=lambda camera: adapters[camera["id"]])
     runtime.start()
     # 全量并行负载下相机线程可能慢于数秒（实测满负载跑全套时，两路相机建
@@ -301,7 +396,7 @@ def test_stop_closes_all_events_across_cameras(tmp_path):
     # 最终断言**：超时仍失败，并给出可定位的原因（慢 vs 丢事件）。
     deadline = time.monotonic() + 90.0
     while time.monotonic() < deadline:
-        if len(runtime.store.list_open_events()) == 2:
+        if runtime.status()["open_events"] == 2:
             break
         time.sleep(0.01)
     open_now = runtime.store.list_open_events()

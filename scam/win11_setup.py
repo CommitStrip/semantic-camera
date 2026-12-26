@@ -492,6 +492,8 @@ def _config_folder(state):
 def setup_mode_payload(state):
     """配置模式的只读信息：不含密钥，也不回显配置文件的绝对路径。"""
     from .cloud_presets import VERIFIED_AT, public_presets
+    from .model_registry import BUNDLED_DETECTOR_REF
+    from .win11_launcher import bundled_model_path
     prefill = prefill_from_venue(state.existing_venue)
     if state.reconfigure and isinstance(state.existing_venue, dict):
         l3 = state.existing_venue.get("l3")
@@ -506,6 +508,10 @@ def setup_mode_payload(state):
         "reconfigure": bool(state.reconfigure),
         "ffmpeg_available": bool(state.ffmpeg_available),
         "default_model": state.default_model_path or "",
+        "default_model_ref": (BUNDLED_DETECTOR_REF
+                              if state.default_model_path
+                              and state.default_model_path == bundled_model_path()
+                              else ""),
         "next_url": state.handoff_url or "",
         "config_dir_available": bool(folder and os.path.isdir(folder)),
         "prefill": prefill,
@@ -976,11 +982,21 @@ class SetupHandler(BaseHTTPRequestHandler):
         if not folder or not os.path.isdir(folder):
             self._json({"ok": False, "reason": "missing"}, 404)
             return
-        if os.name != "nt":
-            self._json({"ok": False, "reason": "unsupported"}, 400)
-            return
         try:
-            os.startfile(folder)  # noqa: S606  (Windows 桌面客户端)
+            import sys
+            if os.name == "nt":
+                os.startfile(folder)  # noqa: S606  (Windows 桌面客户端)
+            elif sys.platform == "darwin":
+                import subprocess
+                subprocess.Popen(
+                    ["open", folder],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    stdin=subprocess.DEVNULL,
+                )  # noqa: S603
+            else:
+                self._json({"ok": False, "reason": "unsupported"}, 400)
+                return
         except OSError:
             self._json({"ok": False, "reason": "open_failed"}, 500)
             return
@@ -1151,6 +1167,13 @@ class SetupHandler(BaseHTTPRequestHandler):
 
 
 class SetupServer(ThreadingHTTPServer):
+    def server_bind(self):
+        import socketserver
+        socketserver.TCPServer.server_bind(self)
+        host, port = self.server_address[:2]
+        self.server_name = host
+        self.server_port = port
+
     def __init__(self, state):
         self.state = state
         super().__init__(("127.0.0.1", 0), SetupHandler)

@@ -145,11 +145,12 @@ def validate_ref(name):
 
 
 def _secrets_dir():
-    """本机应用数据目录下的密钥目录；跟随 DSH/系统的应用数据位置。"""
+    """本机应用数据目录下的密钥目录；跟随系统的应用数据位置。"""
     base = os.environ.get("LOCALAPPDATA") or os.environ.get("APPDATA")
-    if not base:
-        base = str(Path.home() / ".local" / "share")
-    return Path(base) / "semantic-camera"
+    if base:
+        return Path(base) / "semantic-camera"
+    from .platform import app_data_dir
+    return Path(app_data_dir())
 
 
 def secrets_path():

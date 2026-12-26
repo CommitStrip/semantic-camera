@@ -10,6 +10,7 @@ import queue
 import sys
 import threading
 import time
+from contextlib import contextmanager
 from urllib.parse import urlsplit
 
 from .convergence_cli import (
@@ -142,6 +143,7 @@ class ConvergenceRuntime:
     """单进程 Win11 收敛运行时：每相机一个采集线程，唯一投影器写事件。"""
 
     FRAME_SEQ_BOOK_LIMIT = 4096
+    ERROR_HISTORY_LIMIT = 256
 
     def __init__(self, cameras, *, event_db, stop_event=None, merge_gap_s=10.0,
                  quiesce_s=30.0, adapter_factory=None, clock=time.time,
@@ -219,6 +221,8 @@ class ConvergenceRuntime:
         self._aux_threads = []
         self.aux_stop_timeout_s = 30.0
         self._errors = []
+        self._error_count_total = 0
+        self._error_history_dropped = 0
         self._lock = threading.Lock()
         self._project_lock = threading.RLock()
         self._quiet_pending = {}
@@ -253,6 +257,8 @@ class ConvergenceRuntime:
         self._last_boxed_lock = threading.Lock()
         self._detection_factory = detection_factory
         self._detector_states = {}
+        # 每路最新帧的本机接收时间：给工作台判断“断流仍停在最后一帧”。
+        self._frame_received_at = {}
         self._attention_cache = {}
         self._attention_last = {"level": "unknown", "priority": 0}
         self._unassociated = 0
@@ -329,13 +335,32 @@ class ConvergenceRuntime:
             self.notifier = ConvergenceNotifier(
                 self.store.path, notify_cfg, stop_event=self.stop_event)
 
+    @contextmanager
+    def _store_write(self):
+        with self._project_lock:
+            conn = self.store.conn
+            owns_boundary = not conn.in_transaction
+            try:
+                yield
+            finally:
+                # 独立写入若在 commit 前失败，不能把隐式事务留给下一个相机。
+                if owns_boundary and conn.in_transaction:
+                    conn.rollback()
+
+    def _append_error_locked(self, camera_id, stage, exc):
+        if len(self._errors) >= self.ERROR_HISTORY_LIMIT:
+            del self._errors[0]
+            self._error_history_dropped += 1
+        self._errors.append({
+            "camera": camera_id,
+            "stage": stage,
+            "error": exc if isinstance(exc, str) else type(exc).__name__,
+        })
+        self._error_count_total += 1
+
     def _record_error(self, camera_id, stage, exc):
         with self._lock:
-            self._errors.append({
-                "camera": camera_id,
-                "stage": stage,
-                "error": exc if isinstance(exc, str) else type(exc).__name__,
-            })
+            self._append_error_locked(camera_id, stage, exc)
 
     def _recoverable_cameras(self, own_cameras):
         busy = {row[0] for row in self.store.conn.execute(
@@ -437,7 +462,7 @@ class ConvergenceRuntime:
         self._last_tick = now
         try:
             for live_id in self._live_camera_ids():
-                with self._project_lock:
+                with self._store_write():
                     decisions = self.projector.tick(now, camera_id=live_id)
                 for decision in decisions or ():
                     if decision.action == "closed":
@@ -506,6 +531,7 @@ class ConvergenceRuntime:
                         mapped_ts, capture_seq)
                     self.frames.ring(camera_id).push(
                         frame, mapped_ts, frame_seq=capture_seq)
+                    self._frame_received_at[camera_id] = time.time()
                     rec = self._recorders_by_camera.get(camera_id)
                     if rec is not None and hasattr(rec, "push_frame"):
                         try:
@@ -737,7 +763,7 @@ class ConvergenceRuntime:
                 float(now) * 1000.0, run_id,
                 time_kind=time_kwargs.get("time_kind", "host_receive"),
                 media_offset_s=time_kwargs.get("media_offset_s"))
-            with self._project_lock:
+            with self._store_write():
                 event = self.store.get_open_event(camera_id)
                 for change in transitions:
                     if (change["status"] == "confirmed_followup" and event
@@ -827,7 +853,7 @@ class ConvergenceRuntime:
 
         for decision in decisions:
             try:
-                with self._project_lock:
+                with self._store_write():
                     event = self.store.get_open_event(camera_id)
                     inserted = self.store.add_rule_decision(
                         decision["decision_id"], camera_id,
@@ -1023,7 +1049,7 @@ class ConvergenceRuntime:
         opened_event_id = advanced_event_id = closed_event_id = None
         opened_learning = {}
         try:
-            with self._project_lock:
+            with self._store_write():
                 for decision in self.projector.observe(observation):
                     if decision.action == "opened":
                         opened_event_id = decision.event_id
@@ -1054,7 +1080,7 @@ class ConvergenceRuntime:
 
     def _on_event_opened(self, camera_id, event_id, frame, observed_at,
                          observations, previous_frame=None, capture_seqs=None):
-        with self._project_lock:
+        with self._store_write():
             learning = self._learn_and_notify(
                 camera_id, event_id, frame, observed_at, observations)
         self._after_open(
@@ -1180,7 +1206,7 @@ class ConvergenceRuntime:
                           for o in object_observations or ()} - {None, ""})
         if not classes:
             return None
-        with self._project_lock:
+        with self._store_write():
             event = self.store.get_open_event(camera_id)
             if event is None:
                 return None
@@ -1210,7 +1236,7 @@ class ConvergenceRuntime:
             return None
         from . import convergence_feedback as feedback
         try:
-            with self._project_lock:
+            with self._store_write():
                 event = self.store.get_open_event(camera_id)
                 if event is None:
                     return None
@@ -1459,11 +1485,7 @@ class ConvergenceRuntime:
             return None
         return None
 
-    def _source_frame_records(self, *, event_id, camera_id, frames, stamps,
-                              seqs=None):
-        from .l1_material import frame_key, frame_key_label_v2, frame_key_v2
-
-        run_id = None
+    def _source_observations(self, event_id):
         try:
             run_id = self.store.run_of_event(event_id)
         except Exception:  # noqa: BLE001
@@ -1477,7 +1499,6 @@ class ConvergenceRuntime:
             except Exception:  # noqa: BLE001
                 run_id = None
 
-        records = []
         try:
             _obs_rows = [dict(row) for row in self.store.conn.execute(
                 "SELECT o.payload, o.observed_at, o.camera_id, o.run_id"
@@ -1486,7 +1507,15 @@ class ConvergenceRuntime:
                 " WHERE eo.event_id=?", (event_id,))]
         except Exception:  # noqa: BLE001
             _obs_rows = []
+        return run_id, _obs_rows
 
+    def _source_frame_records(self, *, event_id, camera_id, frames, stamps,
+                              seqs=None):
+        from .l1_material import frame_key, frame_key_label_v2, frame_key_v2
+
+        with self._project_lock:
+            run_id, _obs_rows = self._source_observations(event_id)
+        records = []
         _seq_list = list(seqs or ())
         run_seq, seq_source = {}, {}
         for _index in range(len(frames)):
@@ -1585,7 +1614,8 @@ class ConvergenceRuntime:
         timestamp, frame = latest_entry[0], latest_entry[1]
         if frame is None:
             return False
-        event = self.store.get_event(event_id)
+        with self._project_lock:
+            event = self.store.get_event(event_id)
         if event is None:
             return False
         _t_last = float(event["t_last"])
@@ -1653,7 +1683,7 @@ class ConvergenceRuntime:
         if hook is None:
             return None
         try:
-            with self._project_lock:
+            with self._store_write():
                 event = self.store.get_event(event_id)
                 if event is None:
                     return None
@@ -1725,7 +1755,7 @@ class ConvergenceRuntime:
                             errors=["clock_jump"], paused="clock_jump")
             doomed, expired = set(), []
             reclaimed = 0
-            with self._project_lock:
+            with self._store_write():
                 for recorder in self.recorders:
                     try:
                         reclaimed += self._guard_recording_space(recorder, now)
@@ -1820,7 +1850,7 @@ class ConvergenceRuntime:
                 summary["errors"].append("%s:retention:%s"
                                          % (camera_id, type(exc).__name__))
             try:
-                with self._project_lock:
+                with self._store_write():
                     doomed = self.store.events_referencing_segments(
                         policy.expired_paths)
                     self.store.detach_recording_segments(policy.capacity_paths)
@@ -1840,7 +1870,7 @@ class ConvergenceRuntime:
             if not days:
                 continue
             try:
-                with self._project_lock:
+                with self._store_write():
                     doomed = self.store.closed_events_before(
                         now - days * 86400.0, camera_ids=[camera_id])
                     outcome = self.store.delete_events(doomed)
@@ -1862,6 +1892,9 @@ class ConvergenceRuntime:
                     files = remove_unreferenced(self.store, orphan_paths)
                 summary["files_removed"] = len(files["deleted"])
             except Exception as exc:  # noqa: BLE001
+                with self._lock:
+                    self._maintenance["last_gc_sqlite_error"] = getattr(
+                        exc, "sqlite_errorname", None)
                 summary["errors"].append("gc:%s" % (type(exc).__name__,))
         with self._lock:
             self._maintenance["runs"] += 1
@@ -1870,20 +1903,20 @@ class ConvergenceRuntime:
             if summary["errors"]:
                 self._maintenance["last_error"] = summary["errors"][-1]
             for error in summary["errors"]:
-                self._errors.append({"camera": None, "stage": "maintenance",
-                                     "error": error})
+                self._append_error_locked(None, "maintenance", error)
         return summary
 
     def _event_object_facts(self, event_id, camera_id, run_id,
                             observed_at, *, capture_batch=None,
                             frame_seq=None):
         try:
-            rows = self.store.conn.execute(
-                "SELECT o.payload, o.observed_at, o.camera_id, o.run_id"
-                " FROM event_observations eo"
-                " JOIN observations o ON o.observation_id=eo.observation_id"
-                " WHERE eo.event_id=? AND o.kind='object'",
-                (event_id,)).fetchall()
+            with self._project_lock:
+                rows = self.store.conn.execute(
+                    "SELECT o.payload, o.observed_at, o.camera_id, o.run_id"
+                    " FROM event_observations eo"
+                    " JOIN observations o ON o.observation_id=eo.observation_id"
+                    " WHERE eo.event_id=? AND o.kind='object'",
+                    (event_id,)).fetchall()
         except Exception:  # noqa: BLE001
             return (), "query_failed", {}
         if not rows:
@@ -2027,7 +2060,7 @@ class ConvergenceRuntime:
     def _save_evidence(self, camera_id, event_id, frame, observed_at):
         from .convergence_evidence import save_event_frame
         try:
-            with self._project_lock:
+            with self._store_write():
                 evidence_id, error = save_event_frame(
                     self.store.path, camera_id, event_id, frame,
                     observed_at=observed_at, store=self.store)
@@ -2132,8 +2165,9 @@ class ConvergenceRuntime:
                     model_ref=self.understanding.model_ref)
             except Exception as exc:  # noqa: BLE001
                 self._record_error(None, "abandoned-record", exc)
-        self.store.close()
-        self._closed = True
+        with self._project_lock:
+            self.store.close()
+            self._closed = True
         return alive
 
     def latest_frame(self, camera_id):
@@ -2177,6 +2211,8 @@ class ConvergenceRuntime:
                 "camera": camera_id,
                 "online": has_frame,
                 "has_frame": has_frame,
+                "frame_at": (self._frame_received_at.get(camera_id)
+                             if has_frame else None),
                 "hint": base_hint,
                 "state": state_text,
                 "capability": cap,
@@ -2238,11 +2274,20 @@ class ConvergenceRuntime:
     def status(self):
         with self._lock:
             errors = list(self._errors)
+            error_count_total = self._error_count_total
+            error_history_dropped = self._error_history_dropped
             maintenance = dict(self._maintenance)
+        with self._project_lock:
+            open_events = len(self.store.list_open_events()) if not self._closed else 0
+            if not self._closed:
+                maintenance["total_events"] = self.store.conn.execute(
+                    "SELECT COUNT(*) FROM events").fetchone()[0]
         return {
             "cameras": len(self.cameras),
             "threads_alive": sum(1 for t in self._threads if t.is_alive()),
             "errors": errors,
+            "error_count_total": error_count_total,
+            "error_history_dropped": error_history_dropped,
             "unassociated_observations": self._unassociated,
             "recovered_open_events": self.recovered_open_events,
             "detection_dropped": self._detection_dropped,
@@ -2270,8 +2315,7 @@ class ConvergenceRuntime:
             "material_retention": self.material_retention_snapshot(),
             "path_warnings": list(getattr(self, "path_warnings", ())),
             "closed": self._closed,
-            "open_events": (len(self.store.list_open_events())
-                            if not self._closed else 0),
+            "open_events": open_events,
         }
 
     def apply_runtime_settings(self, *, push_policy=None,

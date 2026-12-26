@@ -190,11 +190,16 @@ def plan_detector(model_path, *, conf=None, classes=None, input_size=None):
     if not model_path:
         return DetectorPlan(capability="monitor_only", model_path=model_path)
 
-    if not _os.path.isfile(model_path):
+    from .win11_launcher import resolve_detector_model_path
+    configured_model = model_path
+    model_path = resolve_detector_model_path(configured_model)
+    if not model_path or not _os.path.isfile(model_path):
         return DetectorPlan(
             capability="detector_unavailable", issue="detector_missing",
-            detail="模型文件不存在：%s（放置后重启值守）" % _short_path(model_path),
-            model_path=model_path)
+            detail=("随包模型缺失：请重新安装完整应用后重启值守"
+                    if model_path is None else
+                    "模型文件不存在：%s（放置后重启值守）" % _short_path(model_path)),
+            model_path=model_path or configured_model)
 
     # 未建档权重：先确认它**是不是一个可识别的检测模型**。
     #
@@ -291,7 +296,12 @@ def default_hybrid_detector_path():
 
 def default_hybrid_detector_config():
     """返回默认混合模式检测器配置（找不到可用权重时诚实退回 none）。"""
-    path = default_hybrid_detector_path()
+    import sys
+    from .model_registry import BUNDLED_DETECTOR_REF
+    from .win11_launcher import bundled_model_path
+
+    bundled = bundled_model_path() if getattr(sys, "frozen", False) else None
+    path = BUNDLED_DETECTOR_REF if bundled else default_hybrid_detector_path()
     if not path:
         return {"engine": "none"}
     return {

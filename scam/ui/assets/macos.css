@@ -1,0 +1,351 @@
+/* macos.css —— macOS 原生视觉风格覆盖（仅在 :root[data-platform="macos"] 生效）。
+ * 保持与 Windows 11 默认样式完全隔离，统一主界面、设置/回放/事件子界面、
+ * 首次向导以及所有弹窗/抽屉/弹层/通知条的 macOS HIG 视觉语言。
+ */
+
+:root[data-platform="macos"] {
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "PingFang SC", "Hiragino Sans GB", sans-serif;
+  --mono: "SF Mono", ui-monospace, Menlo, Monaco, "PingFang SC", monospace;
+
+  /* macOS Dark Mode 系统色板 */
+  --bg-app: #1C1C1E;
+  --bg-app-2: #242426;
+  --surface-1: #2C2C2E;
+  --surface-2: #363638;
+  --surface-3: #424245;
+  --surface-inset: #161618;
+  --surface-scroll: rgba(255, 255, 255, .18);
+  --surface-scroll-hover: rgba(255, 255, 255, .32);
+  --input-bg: rgba(22, 22, 24, .88);
+  --input-disabled-bg: rgba(58, 58, 60, .65);
+  --stroke-1: rgba(255, 255, 255, .08);
+  --stroke-2: rgba(255, 255, 255, .14);
+  --stroke-3: rgba(255, 255, 255, .24);
+  --text-1: rgba(255, 255, 255, .92);
+  --text-2: rgba(235, 235, 245, .66);
+  --text-3: rgba(235, 235, 245, .44);
+  --text-on-accent: #FFFFFF;
+
+  --accent: #0A84FF;
+  --accent-hover: #409CFF;
+  --accent-text: #409CFF;
+  --accent-soft: rgba(10, 132, 255, .18);
+
+  --ok: #30D158;
+  --ok-soft: rgba(48, 209, 88, .16);
+  --warn: #FF9F0A;
+  --warn-soft: rgba(255, 159, 10, .16);
+  --danger: #FF453A;
+  --danger-soft: rgba(255, 69, 58, .16);
+  --info: #0A84FF;
+  --info-soft: rgba(10, 132, 255, .16);
+  --neutral: #98989D;
+  --neutral-soft: rgba(152, 152, 157, .16);
+
+  --r-sm: 6px;
+  --r-md: 8px;
+  --r-lg: 11px;
+  --r-xl: 14px;
+
+  --mac-vibrancy-bg: #232326;
+  --mac-sheet-bg: #28282B;
+  --mac-popover-bg: #2C2C30;
+  --mac-specular: inset 0 .5px 0 rgba(255, 255, 255, .14);
+  --shadow-card: 0 1px 3px rgba(0, 0, 0, .28), 0 0 0 .5px var(--stroke-1);
+  --shadow-card-hover: 0 8px 24px rgba(0, 0, 0, .38), 0 0 0 .5px var(--stroke-2);
+  --shadow-accent: 0 1px 3px rgba(10, 132, 255, .36), inset 0 .5px 0 rgba(255, 255, 255, .24);
+  --shadow-pop: 0 20px 52px rgba(0, 0, 0, .58), 0 0 0 .5px rgba(255, 255, 255, .18);
+  --scrim: rgba(0, 0, 0, .42);
+}
+
+:root[data-platform="macos"][data-theme="light"] {
+  /* macOS Light Mode 系统色板 */
+  --bg-app: #F5F5F7;
+  --bg-app-2: #ECECEF;
+  --surface-1: #FFFFFF;
+  --surface-2: #F2F2F7;
+  --surface-3: #E5E5EA;
+  --surface-inset: #EAEAEF;
+  --surface-scroll: rgba(0, 0, 0, .18);
+  --surface-scroll-hover: rgba(0, 0, 0, .32);
+  --input-bg: #FFFFFF;
+  --input-disabled-bg: #ECECEF;
+  --stroke-1: rgba(0, 0, 0, .07);
+  --stroke-2: rgba(0, 0, 0, .12);
+  --stroke-3: rgba(0, 0, 0, .20);
+  --text-1: rgba(0, 0, 0, .88);
+  --text-2: rgba(60, 60, 67, .70);
+  --text-3: rgba(60, 60, 67, .48);
+  --text-on-accent: #FFFFFF;
+
+  --accent: #007AFF;
+  --accent-hover: #0066D6;
+  --accent-text: #007AFF;
+  --accent-soft: rgba(0, 122, 255, .12);
+
+  --ok: #28CD41;
+  --ok-soft: rgba(40, 205, 65, .14);
+  --warn: #FF9500;
+  --warn-soft: rgba(255, 149, 0, .14);
+  --danger: #FF3B30;
+  --danger-soft: rgba(255, 59, 48, .12);
+  --info: #007AFF;
+  --info-soft: rgba(0, 122, 255, .12);
+  --neutral: #8E8E93;
+  --neutral-soft: rgba(142, 142, 147, .14);
+
+  --mac-vibrancy-bg: #F2F2F7;
+  --mac-sheet-bg: #FFFFFF;
+  --mac-popover-bg: #FAFAFC;
+  --mac-specular: inset 0 .5px 0 rgba(255, 255, 255, .85);
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, .05), 0 0 0 .5px var(--stroke-1);
+  --shadow-card-hover: 0 8px 22px rgba(0, 0, 0, .09), 0 0 0 .5px var(--stroke-2);
+  --shadow-accent: 0 1px 2px rgba(0, 122, 255, .28), inset 0 .5px 0 rgba(255, 255, 255, .30);
+  --shadow-pop: 0 18px 46px rgba(0, 0, 0, .18), 0 0 0 .5px rgba(0, 0, 0, .12);
+  --scrim: rgba(0, 0, 0, .24);
+}
+
+/* ---- 主框架：毛玻璃侧栏与顶栏 ---- */
+:root[data-platform="macos"] .rail {
+  background: var(--mac-vibrancy-bg);
+  border-right: .5px solid var(--stroke-2);
+  padding-top: 12px;
+}
+
+:root[data-platform="macos"] .rail a {
+  border-radius: 10px;
+  transition: background 140ms var(--ease), color 140ms var(--ease);
+}
+
+:root[data-platform="macos"] .rail a.on {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  box-shadow: none;
+}
+
+:root[data-platform="macos"] .rail a.on::before {
+  display: none;
+}
+
+:root[data-platform="macos"] .topbar {
+  background: var(--mac-vibrancy-bg);
+  border-bottom: .5px solid var(--stroke-1);
+}
+
+:root[data-platform="macos"] .topbar h1 {
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -.015em;
+}
+
+/* ---- 按钮、输入框、分段与开关 ---- */
+:root[data-platform="macos"] .btn {
+  border-radius: var(--r-md);
+  border-width: .5px;
+  box-shadow: 0 .5px 1px rgba(0, 0, 0, .08), var(--mac-specular);
+  font-weight: 500;
+}
+
+:root[data-platform="macos"] .btn.primary {
+  background: linear-gradient(180deg, var(--accent-hover) 0%, var(--accent) 100%);
+  border-color: transparent;
+  box-shadow: var(--shadow-accent);
+}
+
+:root[data-platform="macos"] .btn.primary:hover {
+  filter: brightness(1.06);
+}
+
+:root[data-platform="macos"] .btn.ghost {
+  box-shadow: none;
+}
+
+:root[data-platform="macos"] .input {
+  border-radius: var(--r-md);
+  border-width: .5px;
+  box-shadow: inset 0 .5px 1px rgba(0, 0, 0, .06);
+}
+
+:root[data-platform="macos"] .input:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3.5px var(--accent-soft);
+}
+
+:root[data-platform="macos"] .seg {
+  border-radius: 9px;
+  padding: 2px;
+  background: var(--surface-inset);
+  border: .5px solid var(--stroke-1);
+}
+
+:root[data-platform="macos"] .seg button,
+:root[data-platform="macos"] .seg span {
+  border-radius: 7px;
+  font-weight: 500;
+}
+
+:root[data-platform="macos"] .seg button.on,
+:root[data-platform="macos"] .seg span.on {
+  background: var(--surface-1);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .16), 0 0 0 .5px var(--stroke-1);
+}
+
+:root[data-platform="macos"] .switch {
+  width: 42px;
+  height: 24px;
+  border-radius: 999px;
+  border: .5px solid var(--stroke-2);
+  transition: background 180ms var(--ease), border-color 180ms var(--ease);
+}
+
+:root[data-platform="macos"] .switch::after {
+  width: 19px;
+  height: 19px;
+  top: 2px;
+  left: 2px;
+  border-radius: 50%;
+  background: #FFFFFF;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .28);
+}
+
+:root[data-platform="macos"] .switch.on {
+  background: var(--accent);
+  border-color: transparent;
+}
+
+:root[data-platform="macos"] .switch.on::after {
+  transform: translateX(18px);
+}
+
+/* ---- 卡片、子页面导航与设置表单 ---- */
+:root[data-platform="macos"] .card,
+:root[data-platform="macos"] .settings-card,
+:root[data-platform="macos"] .opt {
+  border-radius: var(--r-lg);
+  border-width: .5px;
+  box-shadow: var(--shadow-card);
+}
+
+:root[data-platform="macos"] .subnav button,
+:root[data-platform="macos"] .subnav a {
+  border-radius: var(--r-md);
+}
+
+:root[data-platform="macos"] .subnav button.on,
+:root[data-platform="macos"] .subnav a.on {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+
+:root[data-platform="macos"] .tabs {
+  border-bottom: .5px solid var(--stroke-1);
+  gap: 6px;
+}
+
+:root[data-platform="macos"] .tabs > button {
+  border-radius: var(--r-md) var(--r-md) 0 0;
+}
+
+/* ---- 首次配置向导（macOS Assistant 风格） ---- */
+:root[data-platform="macos"] .setup-shell {
+  background: radial-gradient(circle at 50% 0%, var(--accent-soft) 0%, transparent 55%), var(--bg-app);
+}
+
+:root[data-platform="macos"] .setup-card {
+  border-radius: 16px;
+  background: var(--mac-sheet-bg);
+  border: .5px solid var(--stroke-2);
+  box-shadow: var(--shadow-pop), var(--mac-specular);
+}
+
+:root[data-platform="macos"] .setup-card .setup-foot {
+  background: var(--mac-vibrancy-bg);
+  border-top: .5px solid var(--stroke-1);
+}
+
+/* ---- 弹窗（Dialog / Sheet）、抽屉（Drawer）、弹层（Popover）与通知（Toast） ---- */
+:root[data-platform="macos"] .scrim {
+  background: var(--scrim);
+}
+
+:root[data-platform="macos"] .dialog {
+  border-radius: 14px;
+  background: var(--mac-sheet-bg);
+  border: .5px solid var(--stroke-2);
+  box-shadow: var(--shadow-pop), var(--mac-specular);
+  animation: macSheetIn 180ms cubic-bezier(.16, 1, .3, 1);
+}
+
+@keyframes macSheetIn {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -48%) scale(.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+}
+
+:root[data-platform="macos"] .dialog .mh {
+  padding: 18px 22px 4px;
+}
+
+:root[data-platform="macos"] .dialog .mh h2 {
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -.01em;
+}
+
+:root[data-platform="macos"] .dialog .mb {
+  padding: 14px 22px 18px;
+}
+
+:root[data-platform="macos"] .dialog .mf {
+  background: var(--mac-vibrancy-bg);
+  border-top: .5px solid var(--stroke-1);
+  padding: 12px 22px;
+}
+
+:root[data-platform="macos"] .drawer {
+  background: var(--mac-sheet-bg);
+  border-left: .5px solid var(--stroke-2);
+  box-shadow: -16px 0 44px rgba(0, 0, 0, .28);
+}
+
+:root[data-platform="macos"] .drawer .dh {
+  border-bottom: .5px solid var(--stroke-1);
+  background: var(--mac-vibrancy-bg);
+}
+
+:root[data-platform="macos"] .popover {
+  border-radius: 11px;
+  background: var(--mac-popover-bg);
+  border: .5px solid var(--stroke-2);
+  box-shadow: var(--shadow-pop), var(--mac-specular);
+  padding: 6px;
+}
+
+:root[data-platform="macos"] .popover .item {
+  border-radius: 7px;
+  height: 32px;
+  padding: 0 10px;
+}
+
+:root[data-platform="macos"] .popover .item:hover {
+  background: var(--accent);
+  color: #FFFFFF;
+}
+
+:root[data-platform="macos"] .popover .item:hover .meta {
+  color: rgba(255, 255, 255, .82);
+}
+
+:root[data-platform="macos"] .toast {
+  border-radius: 12px;
+  background: var(--mac-popover-bg);
+  border: .5px solid var(--stroke-2);
+  box-shadow: var(--shadow-pop), var(--mac-specular);
+  padding: 10px 16px;
+}

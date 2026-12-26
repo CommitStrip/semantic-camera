@@ -11,12 +11,29 @@ from xml.sax.saxutils import escape as _xml_escape
 
 
 def is_supported() -> bool:
-    return sys.platform == "win32"
+    return sys.platform in ("win32", "darwin")
+
+
+def _clean_plain(text: str, *, limit: int) -> str:
+    return " ".join(str(text or "").split())[:limit]
 
 
 def _clean_text(text: str, *, limit: int) -> str:
-    raw = " ".join(str(text or "").split())[:limit]
+    raw = _clean_plain(text, limit=limit)
     return _xml_escape(raw, {'"': "&quot;", "'": "&apos;"})
+
+
+def build_macos_toast_cmd(title: str, message: str) -> list[str]:
+    """构造 macOS 原生通知命令（通过 argv 传参，避免 AppleScript 注入）。"""
+    safe_title = _clean_plain(title, limit=80) or "语义摄像头"
+    safe_body = _clean_plain(message, limit=220)
+    exe = shutil.which("osascript") or "/usr/bin/osascript"
+    script = (
+        "on run argv\n"
+        "  display notification (item 2 of argv) with title (item 1 of argv)\n"
+        "end run"
+    )
+    return [exe, "-e", script, "--", safe_title, safe_body]
 
 
 def build_toast_script(title: str, message: str,
@@ -49,20 +66,24 @@ def _default_runner(cmd: list[str]) -> None:
 
 
 def send_toast(title: str, message: str, *, app_id: str = "SemanticCamera",
-               runner=None) -> dict:
-    """非阻塞发送一条 Windows 11 原生系统通知。"""
+               runner=None, platform: str | None = None) -> dict:
+    """非阻塞发送一条系统原生通知（Windows 11 WinRT Toast / macOS osascript）。"""
     if runner is None and not is_supported():
         return {"ok": False, "reason": "unsupported"}
-    exe = shutil.which("powershell") or "powershell.exe"
-    script = build_toast_script(title, message, app_id=app_id)
-    encoded = base64.b64encode(script.encode("utf-16le")).decode("ascii")
-    cmd = [
-        exe,
-        "-NoProfile",
-        "-NonInteractive",
-        "-WindowStyle", "Hidden",
-        "-EncodedCommand", encoded,
-    ]
+    target_platform = platform or (sys.platform if runner is None else "win32")
+    if target_platform == "darwin":
+        cmd = build_macos_toast_cmd(title, message)
+    else:
+        exe = shutil.which("powershell") or "powershell.exe"
+        script = build_toast_script(title, message, app_id=app_id)
+        encoded = base64.b64encode(script.encode("utf-16le")).decode("ascii")
+        cmd = [
+            exe,
+            "-NoProfile",
+            "-NonInteractive",
+            "-WindowStyle", "Hidden",
+            "-EncodedCommand", encoded,
+        ]
     run = runner or _default_runner
     if runner is not None:
         try:

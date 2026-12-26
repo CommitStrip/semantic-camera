@@ -33,13 +33,30 @@ WIN11_WORKSTATION = Edition(
     platform="win32",
 )
 
-EDITIONS = {WIN11_WORKSTATION.key: WIN11_WORKSTATION}
+MACOS_WORKSTATION = Edition(
+    key="macos",
+    display_name="语义摄像头 macOS 值守工作站版",
+    platform="darwin",
+)
+
+EDITIONS = {
+    WIN11_WORKSTATION.key: WIN11_WORKSTATION,
+    MACOS_WORKSTATION.key: MACOS_WORKSTATION,
+}
 
 DEFAULT_EDITION = WIN11_WORKSTATION
 
 
+def current_edition(current=None):
+    """按运行平台返回对应的产品版本档案。"""
+    current = current or sys.platform
+    if current == "darwin":
+        return MACOS_WORKSTATION
+    return WIN11_WORKSTATION
+
+
 def get_edition(key=None):
-    """解析版本档案；未指定时返回唯一的产品版本。"""
+    """解析版本档案；未指定时返回默认产品版本。"""
     if key is None:
         return DEFAULT_EDITION
     try:
@@ -53,4 +70,6 @@ def platform_error(edition, current=None):
     current = current or sys.platform
     if edition.platform == "win32" and current != "win32":
         return "Win11 版只能在 Windows 11 上启动"
+    if edition.platform == "darwin" and current != "darwin":
+        return "macOS 版只能在 macOS 上启动"
     return None

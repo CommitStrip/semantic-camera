@@ -167,10 +167,11 @@ export function cameraStatusOf(row) {
   // 该状态的 row.online 仍是 true（画面确实在线），若按 online 先返回，
   // 这个分支永远到不了——顶部计数会显示"3 台在线"与故障卡片矛盾。
   if (raw === 'detector_unavailable') return 'detector_unavailable';
+  // 断流时画面停在最后一帧，row.online 仍为 true；卡顿必须先于 online 判断。
+  if (raw === 'degraded' || raw === 'stalled') return 'stalled';
   if (raw === 'online' && row.online === false) return 'stalled';
   if (raw === 'online' || row.online === true) return 'online';
   if (raw === 'connecting' || raw === 'connecting_but_no_frame') return 'stalled';
-  if (raw === 'degraded' || raw === 'stalled') return 'stalled';
   if (raw === 'offline' || raw === 'stopped') return 'offline';
   return row.online === true ? 'online' : 'offline';
 }

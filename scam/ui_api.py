@@ -236,6 +236,14 @@ def camera_rows(state, *, day=None):
                 recording[str(item.get("camera"))] = bool(item.get("recording"))
         except Exception:  # noqa: BLE001
             recording = {}
+    else:
+        # 收敛运行时自己持有录像器，工作台状态不另存 RecordingManager。
+        runtime_obj = getattr(state, "runtime", None)
+        for recorder in getattr(runtime_obj, "recorders", None) or []:
+            try:
+                recording[str(recorder.camera_id)] = bool(recorder.running)
+            except Exception:  # noqa: BLE001
+                continue
     counts = _today_counts(state, configured, day)
     ids = []
     result = (state.cameras_result()
@@ -1490,8 +1498,17 @@ def open_data_dir(state):
     if not root or not os.path.isdir(root):
         return {"ok": False, "reason": "data_dir_missing", "path": root}
     try:
+        import sys
         if os.name == "nt":
             os.startfile(root)  # noqa: S606  (Windows 桌面客户端)
+        elif sys.platform == "darwin":
+            import subprocess
+            subprocess.Popen(
+                ["open", root],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                stdin=subprocess.DEVNULL,
+            )  # noqa: S603
         else:
             return {"ok": False, "reason": "unsupported", "path": root}
     except OSError:

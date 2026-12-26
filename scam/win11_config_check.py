@@ -197,6 +197,8 @@ def _l1_checks(
     value: Any,
     issues: list[dict[str, str]],
 ) -> dict[str, Any]:
+    from .win11_launcher import resolve_detector_model_path
+
     cameras = value.get("cameras") if isinstance(value, dict) else None
     enabled = False
     if isinstance(cameras, list):
@@ -211,7 +213,8 @@ def _l1_checks(
                 continue
             enabled = True
             _check_required_path(
-                detector.get("model"), "file", "l1_model", "l1_model", issues
+                resolve_detector_model_path(detector.get("model")),
+                "file", "l1_model", "l1_model", issues
             )
     return {
         "role": "l1_model",

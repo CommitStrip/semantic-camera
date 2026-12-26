@@ -137,3 +137,22 @@ def test_baseline_frame_none_when_unavailable(tmp_path):
     from scam.server import WorkbenchState
     state = WorkbenchState(str(tmp_path / "scam.db"))
     assert state._baseline_frame("cam") is None
+
+
+def test_state_writes_baseline_to_baseline_db_not_event_db(tmp_path):
+    """收敛模式下事件库没有 meta 表；基线失败记录必须写进 baseline_db 而不是抛 OperationalError。"""
+    import numpy as np
+
+    from scam.server_state import WorkbenchState
+
+    event_db = tmp_path / "events-v3.db"
+    sqlite3.connect(str(event_db)).execute("CREATE TABLE events(id TEXT)").connection.close()
+    baseline_db = tmp_path / "scam.db"
+    _init_legacy_db(baseline_db)
+    state = WorkbenchState(str(event_db))
+    state.baseline_db = str(baseline_db)
+    state.cameras = lambda: [{"id": "cam"}]
+    state._baseline_frame = lambda _cid: np.zeros((48, 64, 3), np.uint8)
+    result, _payload = state.establish_environment_baseline("cam")
+    assert result == "unavailable"
+    assert state.environment_baseline("cam")["state"] != "ready"

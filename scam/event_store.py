@@ -1604,14 +1604,15 @@ class EventStore:
     def prune_unattached_observations(self, before, *, commit=True):
         """删除早于 before、且不属于任何事件的观察（无开放事件时落库的
         对象观察等）。它们不支撑任何事件，保留期过后没有继续保存的理由。"""
+        if commit:
+            with self.transaction():
+                return self.prune_unattached_observations(before, commit=False)
         cur = self.conn.execute(
             "DELETE FROM observations WHERE observed_at < ?"
             " AND time_kind IN ('host_receive', 'source_capture')"
             " AND observation_id NOT IN"
             " (SELECT observation_id FROM event_observations)",
             (float(before),))
-        if commit:
-            self.conn.commit()
         return cur.rowcount
 
     def evidence_path_referenced(self, path):

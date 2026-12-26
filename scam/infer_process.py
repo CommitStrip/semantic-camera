@@ -297,7 +297,8 @@ def _build_provider(config):
         max_new_tokens=config.get("max_new_tokens"),
         timeout_s=float(config.get("timeout_s") or 180.0),
         infer_timeout_s=float(config.get("infer_timeout_s") or 120.0),
-        load_timeout_s=float(config.get("load_timeout_s") or 60.0))
+        load_timeout_s=float(config.get("load_timeout_s") or 60.0),
+        device=config.get("device"))
 
 
 class _FakeWorkerProvider:

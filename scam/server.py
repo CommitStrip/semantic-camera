@@ -255,7 +255,7 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             bus.unsubscribe(subscriber)
 
     def _serve_video_stream(self, camera_id, *, width=640, fps=10,
-                            max_frames=None):
+                            max_frames=None, framed=False):
         """MJPEG 实时视频流：直接复用 WorkbenchState JPEG 缓存推帧。"""
         state = self.server.state
         st, first = state.read_frame(camera_id, max_width=width, quality=80)
@@ -279,6 +279,7 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
 
         self.send_response(200)
         self.send_header("Content-Type",
+                         "application/octet-stream" if framed else
                          "multipart/x-mixed-replace; boundary=frame")
         self.send_header("Cache-Control", "private, no-store")
         self.send_header("Connection", "close")
@@ -295,11 +296,14 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
                 # WebView2 的 MJPEG 解码器则直接饿死、界面转圈。
                 # 预览就该跟源同帧率，重复帧也要按时推。
                 if content is not None:
-                    header = (
-                        f"--frame\r\nContent-Type: image/jpeg\r\n"
-                        f"Content-Length: {len(content)}\r\n\r\n"
-                    ).encode("ascii")
-                    self.wfile.write(header + content + b"\r\n")
+                    if framed:
+                        self.wfile.write(len(content).to_bytes(4, "big") + content)
+                    else:
+                        header = (
+                            f"--frame\r\nContent-Type: image/jpeg\r\n"
+                            f"Content-Length: {len(content)}\r\n\r\n"
+                        ).encode("ascii")
+                        self.wfile.write(header + content + b"\r\n")
                     self.wfile.flush()
                     sent_count += 1
                     if max_frames is not None and sent_count >= int(max_frames):
@@ -422,9 +426,13 @@ class WorkbenchServer(ThreadingHTTPServer):
 
     def server_bind(self):
         import socket
+        import socketserver
         if sys.platform == "win32":
             self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
-        super().server_bind()
+        socketserver.TCPServer.server_bind(self)
+        host, port = self.server_address[:2]
+        self.server_name = host
+        self.server_port = port
 
     def __init__(self, state, host="127.0.0.1", port=8600,
                  habituation=None, bus=None):
