@@ -389,6 +389,43 @@ def validate_l3_config(value):
             if "enabled" in incremental and \
                     not isinstance(incremental["enabled"], bool):
                 errors.append("l3.incremental.enabled 必须为布尔值")
+    compaction = value.get("compaction")
+    if compaction is not None:
+        if not isinstance(compaction, dict):
+            errors.append("l3.compaction 必须为对象")
+        else:
+            allowed_comp = {
+                "enabled", "cell_size", "ssim_threshold",
+                "pixel_diff_threshold", "min_changed_pixels",
+                "max_change_crops", "degrade_crop_side", "enable_staggered",
+            }
+            unknown_comp = set(compaction) - allowed_comp
+            if unknown_comp:
+                errors.append("l3.compaction 不支持的字段：%s"
+                              % (", ".join(sorted(unknown_comp)),))
+            for flag in ("enabled", "enable_staggered"):
+                if flag in compaction and not isinstance(compaction[flag], bool):
+                    errors.append("l3.compaction.%s 必须为布尔值" % (flag,))
+            if "cell_size" in compaction:
+                cs = compaction["cell_size"]
+                if type(cs) is not int or not 8 <= cs <= 128 or cs % 2 != 0:
+                    errors.append("l3.compaction.cell_size 必须为 8..128 的偶数")
+            if "ssim_threshold" in compaction:
+                st = compaction["ssim_threshold"]
+                if type(st) not in (int, float) or not 0.0 <= float(st) <= 1.0:
+                    errors.append("l3.compaction.ssim_threshold 必须为 0..1 的数值")
+            if "pixel_diff_threshold" in compaction:
+                pt = compaction["pixel_diff_threshold"]
+                if type(pt) not in (int, float) or not 1.0 <= float(pt) <= 255.0:
+                    errors.append("l3.compaction.pixel_diff_threshold 必须为 1..255 的数值")
+            for key, low, high in (("min_changed_pixels", 1, 4096),
+                                   ("max_change_crops", 1, 16),
+                                   ("degrade_crop_side", 64, 1024)):
+                if key in compaction:
+                    num = compaction[key]
+                    if type(num) is not int or not low <= num <= high:
+                        errors.append("l3.compaction.%s 必须为 %d..%d 的整数"
+                                      % (key, low, high))
     for key, low, high in (("onset_frames", 1, 3),
                            ("max_new_tokens", 32, 2048)):
         if key in value:

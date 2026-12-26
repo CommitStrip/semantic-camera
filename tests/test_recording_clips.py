@@ -180,3 +180,101 @@ def test_recording_root_resolves_relative_to_data_dir(tmp_path):
                            "storage_root": os.path.join("storage", "recordings")}}
     assert _recording_root(venue, str(tmp_path)) == os.path.normpath(
         os.path.join(str(tmp_path), "storage", "recordings"))
+
+
+def test_camera_pipe_recorder_arms_pushes_and_stops(tmp_path, monkeypatch):
+    """本机摄像头通过值守帧管道喂给 ffmpeg，不二次打开独占硬件设备。"""
+    import io
+    import numpy as np
+
+    recorder = SegmentRecorder("cam0", "0", storage_root=str(tmp_path),
+                               fragmented=True, source_kind="camera", fps=10.0)
+    args = recorder.ffmpeg_args("ffmpeg", "out.mp4", width=320, height=240)
+    assert "-f" in args and "rawvideo" in args
+    assert "-pix_fmt" in args and "bgr24" in args
+    assert "pipe:0" in args
+    assert "320x240" in args
+
+    monkeypatch.setattr("scam.platform.find_ffmpeg", lambda: "ffmpeg")
+    spawned = {}
+
+    class FakeStdin:
+        def __init__(self):
+            self.buf = io.BytesIO()
+            self.closed = False
+
+        def write(self, data):
+            if self.closed:
+                raise ValueError("closed")
+            self.buf.write(data)
+            return len(data)
+
+        def close(self):
+            self.closed = True
+
+    class FakeProc:
+        def __init__(self):
+            self.stdin = FakeStdin()
+            self.rc = None
+
+        def poll(self):
+            return self.rc
+
+        def wait(self, timeout=None):
+            self.rc = 0
+            return 0
+
+        def terminate(self):
+            self.rc = 0
+
+        def kill(self):
+            self.rc = -9
+
+    def fake_spawn(cmd, **kwargs):
+        proc = FakeProc()
+        spawned["cmd"] = cmd
+        spawned["proc"] = proc
+        return proc
+
+    monkeypatch.setattr("scam.process_job.spawn_managed", fake_spawn)
+    recorder.start()
+    assert recorder.running is True
+    assert "proc" not in spawned, "首帧到达前不应提前拉起子进程"
+
+    frame = np.zeros((24, 32, 3), dtype=np.uint8)
+    assert recorder.push_frame(frame, force=True) is True
+    assert "32x24" in spawned["cmd"]
+    assert "pipe:0" in spawned["cmd"]
+
+    recorder.stop()
+    assert recorder.running is False
+    assert spawned["proc"].stdin.closed is True
+    assert len(spawned["proc"].stdin.buf.getvalue()) == 24 * 32 * 3
+
+
+def test_camera_pipe_recorder_writes_real_mp4_when_ffmpeg_available(tmp_path):
+    """真机有 ffmpeg 时，通过管道喂合成 BGR 帧必须写出可播放的非空 seg_*.mp4。"""
+    import time as _time
+    import numpy as np
+    import pytest
+    from scam.platform import find_ffmpeg
+    from scam.recorder import valid_day_segments
+
+    if not find_ffmpeg():
+        pytest.skip("ffmpeg not available")
+
+    recorder = SegmentRecorder("cam_real", "0", storage_root=str(tmp_path),
+                               segment_seconds=5, fragmented=True,
+                               source_kind="camera", fps=10.0)
+    recorder.start()
+    try:
+        for idx in range(15):
+            frame = np.full((120, 160, 3), (idx * 15) % 255, dtype=np.uint8)
+            assert recorder.push_frame(frame, force=True) is True
+            _time.sleep(0.03)
+    finally:
+        recorder.stop()
+
+    segs = valid_day_segments(os.path.join(str(tmp_path), "cam_real"))
+    assert segs, "管道录像停止后必须产出现成分段 mp4"
+    assert max(os.path.getsize(p) for p in segs) > 0

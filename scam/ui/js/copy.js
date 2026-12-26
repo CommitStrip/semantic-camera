@@ -440,6 +440,10 @@ export const COPY = {
     mergeAutoNote: '规则初筛 + 纯文字复核（不传图），判断最准；未开理解时自动回退本地规则。',
     mergeRuleNote: '仅按本地规则对比主体与描述相似度，零额外模型调用。',
     mergeOffNote: '每次画面变化都单独列一条，不做连续合并。',
+    compactionTitle: '多变化区原分辨率切图',
+    compactionHint: '画面有多处变化时自动裁切原分辨率局部图送入分析，减少漏看同时控制图片张数，切换后立即生效。',
+    incrementalTitle: '长事件过程跟进',
+    incrementalHint: '长事件内出现新变化区域时自动补充分析并串起过程叙事，不阻塞前台检测，切换后立即生效。',
     svgEnhanceTitle: '视觉结构增强（Unlimited-SVG）',
     // 三个选项的措辞与「画面理解」那组**完全一致**：同一页两处同类选择
     // 用两套说法，用户会以为是两种不同的东西。

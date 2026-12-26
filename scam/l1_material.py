@@ -1227,6 +1227,12 @@ def build_request_manifest(panorama_records, crop_entries=(), *,
                 "parent_frame_id": None, "parent_t_capture_ms": None,
                 "region": list(region) if region else None,
             }
+        if crop.get("change_kind"):
+            entry["change_kind"] = crop.get("change_kind")
+        if crop.get("position_label"):
+            entry["position_label"] = crop.get("position_label")
+        if crop.get("novel_vs_anchor") is not None:
+            entry["novel_vs_anchor"] = bool(crop.get("novel_vs_anchor"))
         final.append(entry)
 
     upstream = [
@@ -1247,6 +1253,182 @@ def build_request_manifest(panorama_records, crop_entries=(), *,
             "n_panorama": sum(1 for e in final if e["kind"] == "panorama"),
             "n_crop": sum(1 for e in final if e["kind"] == "crop"),
             "complete": True}
+
+
+def _box_iou_px(a, b):
+    ax1, ay1, ax2, ay2 = a
+    bx1, by1, bx2, by2 = b
+    ix1, iy1 = max(ax1, bx1), max(ay1, by1)
+    ix2, iy2 = min(ax2, bx2), min(ay2, by2)
+    inter = max(0.0, ix2 - ix1) * max(0.0, iy2 - iy1)
+    if inter <= 0.0:
+        return 0.0
+    area_a = max(0.0, ax2 - ax1) * max(0.0, ay2 - ay1)
+    area_b = max(0.0, bx2 - bx1) * max(0.0, by2 - by1)
+    union = area_a + area_b - inter
+    return inter / union if union > 0.0 else 0.0
+
+
+def build_coverage_package(frame_records, *, budget=None, grid_config=None):
+    """基于块级防致盲感知器把多帧序列打包为「真实全景底图 + 原分辨率变化局部特写」。
+
+    - 绝不拼白底假图：每张裁图都直接源自原始帧，保证证据同源；
+    - 静止重复帧直接跳过，不重复占用模型图片预算；
+    - 全局均匀光照跳变刷新底图锚点（不生成虚假变化裁图）；
+    - 超出裁剪预算时先降级裁图边长，再按优先级淘汰，并把未覆盖区域完整放入
+      `dropped_regions` 供调用方写入 SelectionLedger 显式缺口账本。
+    """
+    records = [r for r in (frame_records or ())
+               if getattr(r, "frame", None) is not None]
+    if len(records) <= 1:
+        return {
+            "panorama_records": list(records),
+            "crop_entries": [],
+            "dropped_regions": [],
+            "skipped_static_frames": 0,
+            "deduped_regions": 0,
+            "degraded": False,
+            "regions_total": 0,
+            "regions_covered": 0,
+        }
+
+    from .l1_change_grid import (
+        ChangeGridConfig,
+        ChangeGridDetector,
+        crop_change_region,
+    )
+
+    raw_cfg = (dict(grid_config) if isinstance(grid_config, dict)
+               else dict(getattr(budget, "compaction_cfg", None) or {}))
+    allowed_cfg = {
+        k: v for k, v in raw_cfg.items()
+        if k in ("cell_size", "ssim_threshold", "pixel_diff_threshold",
+                 "min_changed_pixels", "enable_staggered")
+    }
+    cfg = ChangeGridConfig(**allowed_cfg)
+    detector = ChangeGridDetector(cfg)
+
+    max_frames = max(1, int(getattr(budget, "max_frames", 3) or 3))
+    panorama_records = [records[0]]
+    detector.update(records[0].frame)
+    detector.set_event_anchor(records[0].frame)
+
+    skipped_static = 0
+    deduped = 0
+    candidates = []  # (score, frame_idx, rec, region)
+
+    for idx, rec in enumerate(records[1:], start=1):
+        cmap = detector.update(rec.frame)
+        if cmap.is_global_illumination:
+            if len(panorama_records) < max_frames:
+                panorama_records.append(rec)
+            detector.set_event_anchor(rec.frame)
+            continue
+        if not cmap.has_change:
+            skipped_static += 1
+            continue
+        for region in cmap.regions:
+            score = (
+                (100.0 if region.novel_vs_anchor else 0.0)
+                + (20.0 if region.change_kind in ("appeared", "disappeared") else 0.0)
+                + float(region.peak_ssim_diff) * 100.0
+                + float(region.peak_pixel_diff)
+            )
+            matched_idx = None
+            for ci, (prev_score, prev_idx, _prev_rec, prev_reg) in enumerate(candidates):
+                if (prev_reg.change_kind == region.change_kind
+                        and _box_iou_px(prev_reg.box_px, region.box_px) >= 0.65):
+                    matched_idx = ci
+                    break
+            if matched_idx is not None:
+                deduped += 1
+                if (score, idx) >= (candidates[matched_idx][0], candidates[matched_idx][1]):
+                    candidates[matched_idx] = (score, idx, rec, region)
+            else:
+                candidates.append((score, idx, rec, region))
+
+    candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    crop_cap = max(1, int(getattr(budget, "max_change_crops", 4) or 4))
+    full_side = int(getattr(budget, "crop_max_side", 512) or 512)
+    degrade_side = int(getattr(budget, "degrade_crop_side", 256) or 256)
+    degraded = len(candidates) > crop_cap
+    effective_side = (min(full_side, degrade_side)
+                      if (degraded and full_side > 0) else full_side)
+
+    kept = candidates[:crop_cap]
+    dropped = candidates[crop_cap:]
+
+    crop_entries = []
+    for _score, _idx, rec, region in kept:
+        crop_bgr, meta = crop_change_region(
+            rec.frame, region, max_side=effective_side)
+        crop_entries.append({
+            "image": crop_bgr,
+            "parent": rec,
+            "region": meta["region_px"],
+            "region_norm": meta["region_norm"],
+            "position_label": meta["position_label"],
+            "change_kind": meta["change_kind"],
+            "novel_vs_anchor": meta["novel_vs_anchor"],
+            "kind": "change_crop",
+            "meta": meta,
+        })
+
+    dropped_regions = [
+        {
+            "frame_id": getattr(rec, "frame_id", None),
+            "observed_at": getattr(rec, "observed_at", None),
+            "region_px": list(region.box_px),
+            "region_norm": list(region.box_norm),
+            "change_kind": region.change_kind,
+            "peak_ssim_diff": round(float(region.peak_ssim_diff), 5),
+            "peak_pixel_diff": round(float(region.peak_pixel_diff), 2),
+            "reason": "change_region_budget_exceeded",
+        }
+        for _score, _idx, rec, region in dropped
+    ]
+
+    return {
+        "panorama_records": panorama_records,
+        "crop_entries": crop_entries,
+        "dropped_regions": dropped_regions,
+        "skipped_static_frames": skipped_static,
+        "deduped_regions": deduped,
+        "degraded": degraded,
+        "regions_total": len(candidates),
+        "regions_covered": len(kept),
+    }
+
+
+def render_coverage_prompt_note(package):
+    """把覆盖打包结果渲染为给 L3 的简明中文说明；无裁图与跳过帧时返回空串。"""
+    if not isinstance(package, dict):
+        return ""
+    crops = package.get("crop_entries") or ()
+    panos = package.get("panorama_records") or ()
+    skipped = int(package.get("skipped_static_frames") or 0)
+    if not crops and skipped <= 0:
+        return ""
+    kind_labels = {
+        "appeared": "新出现",
+        "disappeared": "已消失",
+        "changed": "有变化",
+    }
+    if not crops:
+        return "（其余 %d 帧与底图相比无新变化，已跳过重复传输。）" % (skipped,)
+    parts = []
+    start_idx = len(panos) + 1
+    for offset, crop in enumerate(crops):
+        pos = crop.get("position_label") or "局部"
+        kind = kind_labels.get(crop.get("change_kind"), "有变化")
+        parts.append("图 %d：%s，%s" % (start_idx + offset, pos, kind))
+    detail = "；".join(parts)
+    if len(panos) == 1:
+        lead = "图 1 为事件全景底图"
+    else:
+        lead = "前 %d 张为事件全景底图" % (len(panos),)
+    return "（%s；其余 %d 张为后续帧原分辨率变化特写：%s。请结合底图与各处特写描述完整变化。）" % (
+        lead, len(crops), detail)
 
 #: 同帧匹配规则标识（落库可核对）。
 MATCH_RULE_EXACT_MS = "exact_ms"

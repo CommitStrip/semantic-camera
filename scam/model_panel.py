@@ -70,11 +70,6 @@ def catalog_view(venue=None, *, with_jobs=True):
     items = []
     for name in sorted(model_registry.catalog()):
         item = model_registry.entry(name)
-        # 检测模型是内置基础能力，不对用户暴露：用户看到"变化检测 /
-        # rtmdet-n-person"这种条目只会困惑（既不能换、也不是他要管的事），
-        # 还容易误以为选错就会出问题。列表里直接不出现。
-        if item.get("kind") == "detector":
-            continue
         installed = model_registry.is_installed(name)
         entry = {
             "name": name,

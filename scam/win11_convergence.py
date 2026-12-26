@@ -183,6 +183,8 @@ class ConvergenceRuntime:
         self.incremental_turn_motion = float(
             cfg_incremental.get("turn_motion") or 0.0)
         self._incremental_state = {}
+        self._change_grids = {}
+        self._anchor_event_ids = {}
 
         self._retention_stats = None
         self.material_retention = None
@@ -286,6 +288,9 @@ class ConvergenceRuntime:
 
         self.recording_hook = recording_hook
         self.recorders = list(recorders or [])
+        self._recorders_by_camera = {
+            getattr(r, "camera_id", None): r for r in self.recorders
+        }
         recorded = {getattr(r, "camera_id", None) for r in self.recorders}
         self.event_retention = {
             cid: float(days) for cid, days in (event_retention or {}).items()
@@ -527,6 +532,12 @@ class ConvergenceRuntime:
                     self.frames.ring(camera_id).push(
                         frame, mapped_ts, frame_seq=capture_seq)
                     self._frame_received_at[camera_id] = time.time()
+                    rec = self._recorders_by_camera.get(camera_id)
+                    if rec is not None and hasattr(rec, "push_frame"):
+                        try:
+                            rec.push_frame(frame, observed_at=mapped_ts)
+                        except Exception:  # noqa: BLE001
+                            pass
                 if observations:
                     decisions = self._project_batch(
                         observations, frame, previous_frame=previous_frame,
@@ -1092,11 +1103,29 @@ class ConvergenceRuntime:
             policy_quiet=policy_quiet, commit=commit)
         return learning
 
+    def _change_grid_for(self, camera_id):
+        det = self._change_grids.get(camera_id)
+        if det is None:
+            from .l1_change_grid import ChangeGridDetector
+            det = ChangeGridDetector()
+            self._change_grids[camera_id] = det
+        return det
+
     def _after_open(self, camera_id, event_id, frame, observed_at, learning,
                     previous_frame=None, capture_seqs=None):
         if frame is None:
             return
         evidence_id = self._save_evidence(camera_id, event_id, frame, observed_at)
+        try:
+            det = self._change_grid_for(camera_id)
+            if previous_frame is not None:
+                det.update(previous_frame)
+            det.update(frame)
+            det.set_event_anchor(frame)
+            with self._lock:
+                self._anchor_event_ids[camera_id] = event_id
+        except Exception:  # noqa: BLE001
+            pass
         if (learning or {}).get("quiet_by"):
             with self._lock:
                 self._quiet_pending[event_id] = (
@@ -1298,14 +1327,20 @@ class ConvergenceRuntime:
         if (self.incremental_turn_motion > 0
                 and motion is not None and last_motion is not None):
             turned = abs(motion - last_motion) >= self.incremental_turn_motion
-        if not (turned or overdue):
-            # 帧差没到阈值：可能是真活动幅度小，也可能是树枝晃动。
-            # 几何量分不清，问一次模型——它能看到画面。判不了(None)就放行。
-            verdict = self._motion_verdict(frame)
-            if verdict is False:
-                self._incremental_suppressed = (
-                    getattr(self, "_incremental_suppressed", 0) + 1)
-                return False
+        novel_region_hit = False
+        det = None
+        if self._anchor_event_ids.get(camera_id) == event_id and frame is not None:
+            det = self._change_grids.get(camera_id)
+            if det is not None:
+                try:
+                    change_map = det.update(frame)
+                    novel_region_hit = bool(change_map.novel_regions)
+                except Exception:  # noqa: BLE001
+                    novel_region_hit = False
+        if not (turned or overdue or novel_region_hit):
+            self._incremental_suppressed = (
+                getattr(self, "_incremental_suppressed", 0) + 1)
+            return False
         evidence_id = self._save_evidence(camera_id, event_id, frame, observed_at)
         previous = self.frames.ring(camera_id).before(observed_at)
         _boxed_tail = self._peek_last_boxed_entry(camera_id)
@@ -1315,6 +1350,11 @@ class ConvergenceRuntime:
             previous_frame=(previous[1] if previous is not None else None),
             capture_seqs=([capture_seq] if capture_seq is not None else []),
             boxed_tail=_boxed_tail, incremental_boxed=True)
+        if novel_region_hit and det is not None:
+            try:
+                det.set_event_anchor(frame)
+            except Exception:  # noqa: BLE001
+                pass
         self._incremental_state[event_id] = {
             "last_at": now,
             "last_motion": motion,
@@ -1558,6 +1598,16 @@ class ConvergenceRuntime:
         with self._lock:
             self._awaiting_object.discard(event_id)
             still_quiet = self._quiet_pending.pop(event_id, None) is not None
+            is_anchor_owner = (self._anchor_event_ids.get(camera_id) == event_id)
+            if is_anchor_owner:
+                self._anchor_event_ids.pop(camera_id, None)
+        if is_anchor_owner:
+            det = self._change_grids.get(camera_id)
+            if det is not None:
+                try:
+                    det.clear_event_anchor()
+                except Exception:  # noqa: BLE001
+                    pass
         latest_entry = self.frames.ring(camera_id).latest_entry()
         if latest_entry is None:
             return False
@@ -2272,8 +2322,11 @@ class ConvergenceRuntime:
                                onset_frame_limit=None, policy=None,
                                desktop_notify=None, merge_gap_s=None,
                                quiesce_s=None, merge_mode=None,
-                               understanding_enabled=None):
-        """热更新无需重启的运行参数：提醒策略、推理帧数档位、关注策略、桌面通知、事件归并窗、关闭理解。"""
+                               understanding_enabled=None,
+                               compaction_enabled=None,
+                               incremental_enabled=None,
+                               narrative_enabled=None):
+        """热更新无需重启的运行参数：提醒策略、推理帧数档位、关注策略、桌面通知、事件归并窗、关闭理解、覆盖压缩与增量理解。"""
         applied = []
         with self._lock:
             if understanding_enabled is False \
@@ -2352,6 +2405,34 @@ class ConvergenceRuntime:
                     self.understanding.merge_mode = mode_val
                     self.understanding.continuity_enabled = (mode_val != "off")
                     applied.append("merge_mode")
+            if isinstance(compaction_enabled, bool) \
+                    and getattr(self, "understanding", None) is not None:
+                budget = getattr(self.understanding, "l1_budget", None)
+                if compaction_enabled:
+                    if budget is None:
+                        from .slow_path import L1Budget
+                        budget = L1Budget(
+                            max_frames=int(getattr(
+                                self.understanding, "onset_frame_limit", 3) or 3),
+                            coverage_compaction=True)
+                    else:
+                        budget.coverage_compaction = True
+                    self.understanding.l1_budget = budget
+                elif budget is not None:
+                    budget.coverage_compaction = False
+                applied.append("compaction_enabled")
+            if isinstance(incremental_enabled, bool):
+                self.incremental_enabled = incremental_enabled
+                if incremental_enabled:
+                    if float(getattr(self, "incremental_min_interval_s", 0.0) or 0.0) <= 0:
+                        self.incremental_min_interval_s = 10.0
+                    if float(getattr(self, "incremental_max_wait_s", 0.0) or 0.0) <= 0:
+                        self.incremental_max_wait_s = 60.0
+                applied.append("incremental_enabled")
+            if isinstance(narrative_enabled, bool) \
+                    and getattr(self, "understanding", None) is not None:
+                self.understanding.narrative_enabled = narrative_enabled
+                applied.append("narrative_enabled")
         return applied
 
     def health_snapshot(self):

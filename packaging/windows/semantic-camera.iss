@@ -438,17 +438,28 @@ end;
 // 可用户之所以选它，就是想把程序装到标准位置。正确回应是提权，
 // 而不是让他改主意，所以这里直接以管理员身份重跑安装。
 
+var
+  HandedOffToElevated: Boolean;
+
 function RelaunchAsAdminWithDir(const dir: String): Boolean;
 var
-  ok: Boolean;
   err: Integer;
 begin
-  // 用安装器自身重新拉起，runas 动词触发 UAC；/DIR 带上当前选择，
-  // 用户不必再选一次目录。不等提权实例结束（它会接管整个安装）。
-  ok := Exec(ExpandConstant('{srcexe}'),
-    '/DIR="' + RemoveBackslashUnlessRoot(dir) + '"',
+  // 用 ShellExec('runas', ...) 触发真实 UAC 提权，并传 /ALLUSERS + /DIR
+  // 带上用户所选目录，提权实例接管安装。
+  err := 0;
+  Result := ShellExec('runas', ExpandConstant('{srcexe}'),
+    '/ALLUSERS /DIR="' + RemoveBackslashUnlessRoot(dir) + '"',
     '', SW_SHOWNORMAL, ewNoWait, err);
-  Result := ok;
+end;
+
+procedure CancelButtonClick(CurPageID: Integer; var Cancel, Confirm: Boolean);
+begin
+  if HandedOffToElevated then
+  begin
+    Cancel := True;
+    Confirm := False;
+  end;
 end;
 
 
@@ -514,7 +525,9 @@ begin
       end;
       if RelaunchAsAdminWithDir(selectedDir) then
       begin
-        Result := False;   // 提权实例已接管，本实例退出
+        HandedOffToElevated := True;
+        WizardForm.Close;
+        Result := False;   // 提权实例已接管，关闭当前非提权向导
         Exit;
       end;
       // 提权未成功（用户拒绝 UAC 或环境不允许）：如实说明并让用户决定

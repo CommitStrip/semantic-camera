@@ -59,10 +59,15 @@ class L1Budget:
     """
 
     __slots__ = ("max_frames", "max_crops", "crop_max_side", "l2_budget_s",
-                 "material_frames")
+                 "material_frames", "coverage_compaction",
+                 "min_evidence_per_region", "max_change_crops",
+                 "degrade_crop_side", "compaction_cfg")
 
     def __init__(self, max_frames=3, max_crops=2, crop_max_side=512,
-                 l2_budget_s=None, material_frames=None):
+                 l2_budget_s=None, material_frames=None, *,
+                 coverage_compaction=False, min_evidence_per_region=1,
+                 max_change_crops=4, degrade_crop_side=256,
+                 compaction_cfg=None):
         self.max_frames = max(1, int(max_frames))
         # 第 59 轮：**材料保留**与**送模型预算**分开。
         # 此前 L1 交接只保留恰好 max_frames 帧，L3 末端重选又按同一个
@@ -78,12 +83,22 @@ class L1Budget:
         # None/0 = 不设预算（同步调用）。设了就给 L2 一个墙钟上限，
         # 超时降级为"L3 直接看全景"，绝不无限等一个关系模型。
         self.l2_budget_s = None if l2_budget_s in (None, 0) else float(l2_budget_s)
+        # 覆盖保证压缩（默认关闭以保持既有调用契约；启用后按真实变更区域裁图）
+        self.coverage_compaction = bool(coverage_compaction)
+        self.min_evidence_per_region = max(1, int(min_evidence_per_region or 1))
+        self.max_change_crops = max(1, int(max_change_crops or 4))
+        self.degrade_crop_side = max(64, int(degrade_crop_side or 256))
+        self.compaction_cfg = dict(compaction_cfg) if isinstance(compaction_cfg, dict) else {}
 
     def as_dict(self):
         return {"max_frames": self.max_frames, "max_crops": self.max_crops,
                 "crop_max_side": self.crop_max_side,
                 "l2_budget_s": self.l2_budget_s,
-                "material_frames": self.material_frames}
+                "material_frames": self.material_frames,
+                "coverage_compaction": self.coverage_compaction,
+                "min_evidence_per_region": self.min_evidence_per_region,
+                "max_change_crops": self.max_change_crops,
+                "degrade_crop_side": self.degrade_crop_side}
 
 
 class L1Handoff:
