@@ -1,8 +1,10 @@
 """recorder.py —— 录像分段（ffmpeg 子进程流拷贝，零 CPU）+ 保留策略。"""
 
 import os
+import queue
 import re
 import subprocess
+import threading
 import time
 
 _SEG_RE = re.compile(
@@ -110,11 +112,12 @@ class SegmentRecorder:
 
     def __init__(self, camera_id, rtsp_url, storage_root="storage/cameras",
                  segment_seconds=600, retention_days=7, cap_gb=None,
-                 fragmented=False, source_kind="rtsp"):
+                 fragmented=False, source_kind="rtsp", fps=10.0):
         self.camera_id = camera_id
         self.rtsp_url = rtsp_url
         #: 来源形态：rtsp（网络流）/ file（本机视频文件）/ camera（本机摄像头设备）。
-        #: 三者的 ffmpeg 输入写法不同，见 ffmpeg_args。
+        #: 网络流/文件由 ffmpeg 直接拉流拷贝；本机摄像头因 OpenCV 独占设备，
+        #: 改由值守线程把已读帧通过 pipe:0 喂给 ffmpeg 编码分段。
         self.source_kind = str(source_kind or "rtsp")
         self.storage_root = os.path.join(storage_root, camera_id)
         self.segment_seconds = segment_seconds
@@ -124,13 +127,22 @@ class SegmentRecorder:
         #: 分片 MP4：让仍在写入的分段也能被读取。
         #: 默认关闭以保持既有产物的格式行为；需要"边录边切"的调用方开启。
         self.fragmented = bool(fragmented)
+        self.fps = max(1.0, float(fps or 10.0))
         self.proc = None
         self._day = None
         self._started_at = None
         self._last_clock = None
+        self._pipe_armed = False
+        self._pipe_lock = threading.Lock()
+        self._pipe_queue = None
+        self._pipe_thread = None
+        self._pipe_size = None
+        self._pipe_ffmpeg = None
+        self._pipe_last_push = 0.0
+        self._pipe_error = None
 
     def start(self, now=None):
-        """启动 ffmpeg 分段录像子进程。找不到 ffmpeg 时抛 RuntimeError（不静默）。"""
+        """启动 ffmpeg 分段录像；本机摄像头先就绪目录，首帧到达再拉起管道子进程。"""
         from .storage_safety import disk_usage, low_space
         if low_space(disk_usage(self.storage_root)):
             raise RuntimeError('low_disk_space: 录像已停止，磁盘空间不足')
@@ -139,13 +151,23 @@ class SegmentRecorder:
         if not ffmpeg:
             raise RuntimeError(
                 "未找到 ffmpeg——请安装并加入 PATH（录像功能不可用）")
-        if self.running:
-            return
         now = time.time() if now is None else now
-        self._day = time.strftime("%Y-%m-%d", time.localtime(now))
-        day_root = os.path.join(self.storage_root, self._day)
+        desired_day = time.strftime("%Y-%m-%d", time.localtime(now))
+        day_root = os.path.join(self.storage_root, desired_day)
         from .platform import to_long_path
         os.makedirs(to_long_path(day_root), exist_ok=True)
+        if self.source_kind == "camera":
+            if self._pipe_armed:
+                return
+            self._day = desired_day
+            self._started_at = now
+            self._pipe_ffmpeg = ffmpeg
+            self._pipe_error = None
+            self._pipe_armed = True
+            return
+        if self.running:
+            return
+        self._day = desired_day
         out_pattern = os.path.join(day_root, "seg_%Y%m%d-%H%M%S.mp4")
         from .process_job import spawn_managed
         self._started_at = now
@@ -154,55 +176,39 @@ class SegmentRecorder:
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL)
 
-    def _device_args(self, ffmpeg, out_pattern):
-        """本机摄像头的 ffmpeg 参数。
-
-        与网络流有两点本质不同，不能照搬：
-        1. 输入是 dshow 设备，要给 -f dshow -i video=<名字>，名字是人读串，
-           不是 OpenCV 的数字索引；
-        2. 设备吐原始帧，**没有可拷贝的压缩流**，-c copy 会直接失败，
-           必须显式编码成 H.264 才能落成能回放的 mp4。
-        """
-        name = device_name_for_index(self.rtsp_url)
-        if not name:
-            raise RuntimeError(
-                "camera_device_not_found: 找不到可用的摄像头设备（索引 %s）"
-                % (self.rtsp_url,))
-        # 本机摄像头是独占设备：值守自己已经用 OpenCV 打开它了，ffmpeg 再开
-        # 会得到 I/O error，且不会写出任何文件——比报错更难查。
-        # 与其让它静默产出零字节，不如在这里明确拒绝，并把原因写清楚。
-        # TODO(下个版本)：改成由值守把已读到的帧通过管道喂给 ffmpeg，
-        # 这样既不必二次开设备，也就能真正录下本机摄像头。
-        raise RuntimeError(
-            "camera_device_busy: 本机摄像头正被值守占用，ffmpeg 无法同时打开；"
-            "该来源的录像暂不可用，请改用网络摄像头，或等待后续版本支持")
-        args = [ffmpeg,
-                "-loglevel", "error",
-                "-f", "dshow",
-                "-rtbufsize", "64M",          # 设备缓冲，避免瞬时慢导致断流
-                # 摄像头吐 MJPEG，ffprobe 阶段拿不到完整参数时会直接判失败。
-                # 默认 analyzeduration=0、probesize=5MB 对设备流太短，实测报
-                # "Could not find codec parameters"。放宽这两个值即可正常开流。
-                "-analyzeduration", "10000000",
-                "-probesize", "10000000",
-                "-i", "video=" + name,
-                "-c:v", "libx264",
-                "-preset", "veryfast",
-                "-pix_fmt", "yuv420p",        # 保证常见播放器能解
-                "-f", "segment",
-                "-segment_time", str(self.segment_seconds),
-                "-reset_timestamps", "1",
-                "-strftime", "1"]
+    def _pipe_args(self, ffmpeg, out_pattern, *, width=640, height=480, fps=None):
+        """本机摄像头的管道喂帧参数（从 pipe:0 读取 raw bgr24 帧并分段编码）。"""
+        rate = max(1.0, float(fps if fps is not None else self.fps))
+        args = [
+            ffmpeg,
+            "-loglevel", "error",
+            "-f", "rawvideo",
+            "-pix_fmt", "bgr24",
+            "-s", f"{int(width)}x{int(height)}",
+            "-r", f"{rate:g}",
+            "-use_wallclock_as_timestamps", "1",
+            "-i", "pipe:0",
+            "-c:v", "libx264",
+            "-preset", "ultrafast",
+            "-tune", "zerolatency",
+            "-pix_fmt", "yuv420p",
+            "-g", str(max(15, int(round(rate * 2)))),
+            "-f", "segment",
+            "-segment_time", str(self.segment_seconds),
+            "-reset_timestamps", "1",
+            "-strftime", "1",
+        ]
         if self.fragmented:
             args += ["-segment_format_options",
                      "movflags=+frag_keyframe+empty_moov+default_base_moof"]
         args.append(out_pattern)
         return args
 
-    def ffmpeg_args(self, ffmpeg, out_pattern):
+    def ffmpeg_args(self, ffmpeg, out_pattern, *, width=640, height=480, fps=None):
         """分段录制的 ffmpeg 参数；单独抽出来便于核对与测试。"""
         if self.source_kind == "camera":
-            return self._device_args(ffmpeg, out_pattern)
+            return self._pipe_args(
+                ffmpeg, out_pattern, width=width, height=height, fps=fps)
         args = [ffmpeg,
                 "-loglevel", "error",
                 *(["-rtsp_transport", "tcp", "-timeout", "10000000"]
@@ -222,7 +228,175 @@ class SegmentRecorder:
         args.append(out_pattern)
         return args
 
+    @staticmethod
+    def _coerce_bgr_frame(frame):
+        import numpy as np
+        arr = np.asarray(frame)
+        if arr.ndim == 2:
+            arr = np.repeat(arr[:, :, None], 3, axis=2)
+        elif arr.ndim == 3 and arr.shape[2] == 1:
+            arr = np.repeat(arr, 3, axis=2)
+        elif arr.ndim != 3 or arr.shape[2] < 3:
+            return None
+        if arr.shape[2] > 3:
+            arr = arr[:, :, :3]
+        if arr.dtype != np.uint8:
+            arr = np.clip(arr, 0, 255).astype(np.uint8)
+        h, w = int(arr.shape[0]), int(arr.shape[1])
+        if h <= 0 or w <= 0:
+            return None
+        return np.ascontiguousarray(arr), w, h
+
+    def _pipe_writer_loop(self, proc, q):
+        try:
+            while True:
+                item = q.get()
+                if item is None:
+                    break
+                stdin = proc.stdin
+                if stdin is None:
+                    break
+                stdin.write(item)
+        except (BrokenPipeError, OSError, ValueError) as exc:
+            self._pipe_error = str(exc) or type(exc).__name__
+        finally:
+            try:
+                if proc.stdin is not None:
+                    proc.stdin.close()
+            except OSError:
+                pass
+
+    def _detach_pipe(self):
+        with self._pipe_lock:
+            proc = self.proc
+            q = self._pipe_queue
+            thread = self._pipe_thread
+            self.proc = None
+            self._pipe_queue = None
+            self._pipe_thread = None
+            self._pipe_size = None
+        if q is not None:
+            deadline = time.monotonic() + 2.0
+            enqueued = False
+            while thread is not None and thread.is_alive() and time.monotonic() < deadline:
+                try:
+                    q.put(None, timeout=0.05)
+                    enqueued = True
+                    break
+                except queue.Full:
+                    continue
+            if not enqueued:
+                while True:
+                    try:
+                        q.get_nowait()
+                    except queue.Empty:
+                        break
+                try:
+                    q.put_nowait(None)
+                except queue.Full:
+                    pass
+        if thread is not None and thread.is_alive():
+            thread.join(timeout=2.0)
+        if proc is not None:
+            try:
+                if proc.stdin is not None:
+                    proc.stdin.close()
+            except OSError:
+                pass
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=3)
+
+    def push_frame(self, frame, observed_at=None, *, force=False):
+        """接收值守采集帧并写入 ffmpeg stdin 管道（非阻塞，队列满时丢弃最旧帧）。"""
+        if self.source_kind != "camera" or not self._pipe_armed or frame is None:
+            return False
+        now_mono = time.monotonic()
+        if not force and self._pipe_last_push > 0 and (
+                now_mono - self._pipe_last_push) < (0.8 / self.fps):
+            return False
+        coerced = self._coerce_bgr_frame(frame)
+        if coerced is None:
+            return False
+        bgr, width, height = coerced
+        now = time.time() if observed_at is None else float(observed_at)
+        desired_day = time.strftime("%Y-%m-%d", time.localtime(now))
+
+        need_restart = False
+        with self._pipe_lock:
+            if not self._pipe_armed:
+                return False
+            if (self.proc is None or self.proc.poll() is not None
+                    or self._pipe_size != (width, height)
+                    or self._day != desired_day):
+                need_restart = True
+
+        if need_restart:
+            self._detach_pipe()
+            from .platform import find_ffmpeg, to_long_path
+            from .process_job import spawn_managed
+            ffmpeg = self._pipe_ffmpeg or find_ffmpeg()
+            if not ffmpeg:
+                return False
+            day_root = os.path.join(self.storage_root, desired_day)
+            os.makedirs(to_long_path(day_root), exist_ok=True)
+            out_pattern = os.path.join(day_root, "seg_%Y%m%d-%H%M%S.mp4")
+            args = self._pipe_args(
+                ffmpeg, to_long_path(out_pattern), width=width, height=height)
+            with self._pipe_lock:
+                if not self._pipe_armed:
+                    return False
+                proc = spawn_managed(
+                    args,
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL)
+                q = queue.Queue(maxsize=4)
+                thread = threading.Thread(
+                    target=self._pipe_writer_loop,
+                    args=(proc, q),
+                    name=f"rec-pipe-{self.camera_id}",
+                    daemon=True,
+                )
+                self.proc = proc
+                self._pipe_queue = q
+                self._pipe_thread = thread
+                self._pipe_size = (width, height)
+                self._day = desired_day
+                self._started_at = now
+                self._pipe_error = None
+                thread.start()
+
+        with self._pipe_lock:
+            q = self._pipe_queue
+            proc = self.proc
+            if q is None or proc is None or proc.poll() is not None:
+                return False
+            raw = bgr.tobytes()
+            if q.full():
+                try:
+                    q.get_nowait()
+                except queue.Empty:
+                    pass
+            try:
+                q.put_nowait(raw)
+            except queue.Full:
+                return False
+            self._pipe_last_push = time.monotonic()
+            return True
+
     def stop(self):
+        if self.source_kind == "camera":
+            with self._pipe_lock:
+                self._pipe_armed = False
+            self._detach_pipe()
+            return
         if self.proc:
             try:
                 self.proc.terminate()
@@ -238,6 +412,27 @@ class SegmentRecorder:
         """进程退出或跨日时重启；新日期目录在启动前明确创建。"""
         now = time.time() if now is None else now
         desired_day = time.strftime("%Y-%m-%d", time.localtime(now))
+        if self.source_kind == "camera":
+            if self.proc is not None and self.proc.poll() is not None:
+                self._detach_pipe()
+            age = self._segment_age(now)
+            mono = time.monotonic()
+            previous = self._last_clock
+            self._last_clock = (now, mono)
+            clock_jump = previous is not None and (
+                abs((now - previous[0]) - (mono - previous[1])) > 2
+                or mono - previous[1] > 120)
+            if (self._pipe_armed and self._day == desired_day
+                    and not clock_jump
+                    and (self.proc is None
+                         or age is None
+                         or age <= 2 * self.segment_seconds)):
+                return False
+            self._detach_pipe()
+            with self._pipe_lock:
+                self._pipe_armed = False
+            self.start(now=now)
+            return True
         if self.proc is not None and not self.running:
             self.proc = None
         age = self._segment_age(now)
@@ -272,6 +467,9 @@ class SegmentRecorder:
 
     @property
     def running(self):
+        if self.source_kind == "camera":
+            return bool(self._pipe_armed and (
+                self.proc is None or self.proc.poll() is None))
         return self.proc is not None and self.proc.poll() is None
 
     @property

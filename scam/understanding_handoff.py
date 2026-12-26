@@ -12,7 +12,8 @@ from .l1_material import (FRAME_TIME_TOL_S, FrameFact, KeyframeSelector,
 _LOCAL_IMAGE_TOKENS = 256
 
 
-def _estimate_call_cost(prompt, frames, model_ref, *, crops=0):
+def _estimate_call_cost(prompt, frames, model_ref, *, crops=0,
+                        saved_frames=0, compacted=False):
     """单次模型调用的输入规模（估算，不是计量值）。"""
     images = len(frames or ())
     text = str(prompt or "")
@@ -20,7 +21,7 @@ def _estimate_call_cost(prompt, frames, model_ref, *, crops=0):
     text_tokens = cjk + (len(text) - cjk + 3) // 4
     local = ("internvl" in str(model_ref or "").lower()
              and not str(model_ref).startswith("cloud"))
-    return {
+    cost = {
         "images": images,
         "crops": int(crops or 0),
         "text_tokens_est": int(text_tokens),
@@ -29,6 +30,11 @@ def _estimate_call_cost(prompt, frames, model_ref, *, crops=0):
                         if local
                         else "text-char-heuristic,image-tokens-unknown"),
     }
+    if compacted:
+        cost["compacted"] = True
+        cost["saved_frames"] = int(saved_frames or 0)
+        cost["change_crops"] = int(crops or 0)
+    return cost
 
 
 def _iou_xyxy(a, b):

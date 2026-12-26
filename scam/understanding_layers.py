@@ -7,7 +7,13 @@ import json
 
 from .bounded_cache import LRUCounter
 from .event_store import EventStore
-from .l1_material import FrameFact, build_request_manifest, match_source_frame
+from .l1_material import (
+    FrameFact,
+    build_coverage_package,
+    build_request_manifest,
+    match_source_frame,
+    render_coverage_prompt_note,
+)
 from .p4_habituation import (layer_pattern_key, motion_grid_signature,
                              pattern_key, scene_baseline_hash)
 from .experience import can_reuse, fact_signature
@@ -33,6 +39,30 @@ class UnderstandingLayersMixin:
         """本轮实际预算：流水线配置优先，其次 worker 默认。"""
         return getattr(getattr(self, "enhancement", None), "budget",
                        None) or self.l1_budget
+
+    def _apply_coverage_compaction(self, upstream_records, *, ledger=None,
+                                   event_id=None):
+        """启用覆盖保证压缩时，按真实块级变化裁图并登记任何超预算缺口。"""
+        budget = self.l1_budget
+        if not getattr(budget, "coverage_compaction", False):
+            return None
+        if not upstream_records or len(upstream_records) < 2:
+            return None
+        package = build_coverage_package(upstream_records, budget=budget)
+        dropped = package.get("dropped_regions") or []
+        if dropped and ledger is not None and callable(getattr(self, "record_gap", None)):
+            self.record_gap(
+                event_id,
+                ledger,
+                kind="change_region_budget_gap",
+                detail={
+                    "dropped_count": len(dropped),
+                    "regions_total": package.get("regions_total", 0),
+                    "regions_covered": package.get("regions_covered", 0),
+                    "dropped_regions": dropped[:8],
+                },
+            )
+        return package
 
     def _record_reselect(self, upstream, kept, report, *, stage):
         """把 L3 末端重选的淘汰幂等记进事件账目。"""
@@ -130,7 +160,35 @@ class UnderstandingLayersMixin:
         )
         crops = [self._fit_crop(item.get("image")) for item in crop_items]
         selected_crops = crops[:1] if panorama else []
-        if selected_crops:
+        coverage_pkg = None
+        if (getattr(self.l1_budget, "coverage_compaction", False)
+                and upstream_records and len(upstream_records) >= 2):
+            coverage_pkg = self._apply_coverage_compaction(
+                upstream_records,
+                ledger=getattr(self, "_l3_event_ledger", None),
+                event_id=getattr(self, "_l3_event_id", None))
+
+        if coverage_pkg is not None:
+            sent_records = list(coverage_pkg["panorama_records"])
+            change_crops = list(coverage_pkg["crop_entries"])
+            if is_svg_rendered and selected_crops:
+                parent = (upstream_records[-1] if upstream_records
+                          else (sent_records[-1] if sent_records else None))
+                first_crop = crop_items[0] if crop_items else {}
+                svg_spec = {
+                    "image": selected_crops[0],
+                    "parent": parent,
+                    "region": (first_crop.get("region_px")
+                               or first_crop.get("region_norm")),
+                    "evidence_id": first_crop.get("evidence_id"),
+                    "evidence_sha256": first_crop.get("evidence_sha256"),
+                }
+                crop_specs = change_crops + [svg_spec]
+            else:
+                crop_specs = change_crops
+            frames = ([r.frame for r in sent_records]
+                      + [c["image"] for c in crop_specs])
+        elif selected_crops:
             parent = (upstream_records[-1] if upstream_records
                       else (panorama_records[-1] if panorama_records else None))
             first_crop = crop_items[0] if crop_items else {}
@@ -182,6 +240,10 @@ class UnderstandingLayersMixin:
         _history = self._event_history_text(handoff)
         if _history:
             prompt += " " + _history
+        _cov_note = (render_coverage_prompt_note(coverage_pkg)
+                     if coverage_pkg is not None else "")
+        if _cov_note:
+            prompt += " " + _cov_note
         _gap_note = _render_gaps_for_prompt(getattr(self, "_l3_event_ledger", None))
         if _gap_note:
             prompt += _gap_note
@@ -194,8 +256,15 @@ class UnderstandingLayersMixin:
         if is_svg_rendered and selected_crops:
             prompt += " 附带一张 Unlimited-SVG 简化结构图，请结合原图一起判断。"
 
-        self._last_l3_cost = _estimate_call_cost(
-            prompt, frames, self.model_ref, crops=len(selected_crops))
+        if coverage_pkg is not None:
+            self._last_l3_cost = _estimate_call_cost(
+                prompt, frames, self.model_ref,
+                crops=len(coverage_pkg["crop_entries"]),
+                saved_frames=coverage_pkg["skipped_static_frames"],
+                compacted=True)
+        else:
+            self._last_l3_cost = _estimate_call_cost(
+                prompt, frames, self.model_ref, crops=len(selected_crops))
         self._last_l3_fingerprint = self._l3_material_fingerprint(
             handoff, summary, frames, prompt)
         result = self._call_model_once(

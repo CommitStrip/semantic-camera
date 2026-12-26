@@ -328,7 +328,7 @@ class UnderstandingWorker(UnderstandingLayersMixin):
     def __init__(self, event_db, provider=None, *, model_ref=None,
                  stop_event=None, prompt=DEFAULT_PROMPT, onset_frame_limit=3,
                  narrative_enabled=False, structured_prompt=False,
-                 policy=None, max_queue=None):
+                 policy=None, max_queue=None, l1_budget=None):
         self.event_db = event_db
         self.provider = provider
         self.model_ref = model_ref or "unknown"
@@ -336,7 +336,7 @@ class UnderstandingWorker(UnderstandingLayersMixin):
         self.prompt = prompt
         self.enhancement = None
         self.config_version = "convergence-v1"
-        self.l1_budget = L1Budget()
+        self.l1_budget = l1_budget if l1_budget is not None else L1Budget()
         self._last_model_output = None
         self._last_model_output_event = None
         self.crop_hook = None
@@ -1273,23 +1273,50 @@ class UnderstandingWorker(UnderstandingLayersMixin):
                     self._l3_event_id = None
 
             if l3_text is None:
+                from .l1_material import render_coverage_prompt_note
                 _send_limit = max(
                     1, int(getattr(self.l1_budget, "max_frames", 3) or 3))
                 _call_frames_raw = (handoff.frames if handoff is not None else frames)
-                call_frames = list(_call_frames_raw)[-_send_limit:]
-                _gap_note = _render_gaps_for_prompt(
-                    item.get("selection_ledger") if isinstance(item, dict) else None)
+                _upstream_records = list(getattr(handoff, "frame_records", ()) or ())
+                if len(_upstream_records) != len(_call_frames_raw):
+                    _upstream_records = [FrameFact(frame) for frame in _call_frames_raw]
+                _ledger_ref = (item.get("selection_ledger")
+                               if isinstance(item, dict) else None)
+                _cov_pkg = None
+                if (getattr(self.l1_budget, "coverage_compaction", False)
+                        and len(_upstream_records) >= 2):
+                    _cov_pkg = self._apply_coverage_compaction(
+                        _upstream_records, ledger=_ledger_ref, event_id=event_id)
+                if _cov_pkg is not None:
+                    _sent_records = list(_cov_pkg["panorama_records"])
+                    _crop_specs = list(_cov_pkg["crop_entries"])
+                    call_frames = ([r.frame for r in _sent_records]
+                                   + [c["image"] for c in _crop_specs])
+                    _cov_note = render_coverage_prompt_note(_cov_pkg)
+                    if _cov_note:
+                        prompt = prompt + " " + _cov_note
+                else:
+                    call_frames = list(_call_frames_raw)[-_send_limit:]
+                    _sent_records = list(_upstream_records)
+                    if len(_sent_records) != len(call_frames):
+                        _sent_records = [FrameFact(frame) for frame in call_frames]
+                    _crop_specs = ()
+                _gap_note = _render_gaps_for_prompt(_ledger_ref)
                 if _gap_note:
                     prompt = prompt + _gap_note
                     self._last_gap_note = _gap_note
-                self._last_l3_cost = _estimate_call_cost(
-                    prompt, call_frames, self.model_ref)
-                _records = list(getattr(handoff, "frame_records", ()) or ())
-                if len(_records) != len(call_frames):
-                    _records = [FrameFact(frame) for frame in call_frames]
+                if _cov_pkg is not None:
+                    self._last_l3_cost = _estimate_call_cost(
+                        prompt, call_frames, self.model_ref,
+                        crops=len(_crop_specs),
+                        saved_frames=_cov_pkg["skipped_static_frames"],
+                        compacted=True)
+                else:
+                    self._last_l3_cost = _estimate_call_cost(
+                        prompt, call_frames, self.model_ref)
                 self._last_request_manifest = build_request_manifest(
-                    _records, (),
-                    upstream_records=list(getattr(handoff, "frame_records", ()) or ()))
+                    _sent_records, _crop_specs,
+                    upstream_records=_upstream_records)
                 started = time.monotonic()
                 model_output = self._call_model_once(
                     prompt, call_frames,

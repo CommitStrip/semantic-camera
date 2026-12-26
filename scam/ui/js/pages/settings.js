@@ -867,7 +867,42 @@ function understandingSection() {
       onclick: () => saveSettings({ events: { merge_mode: modeVal } }),
     }, t(`settings.${key}`)))),
   h('div.faint', { style: { fontSize: '12px' },
-    text: t(`settings.${mergeNoteKey}`) }))));
+    text: t(`settings.${mergeNoteKey}`) })),
+  h('div', { style: { borderTop: '1px solid var(--border-subtle)', paddingTop: '12px',
+    display: 'flex', alignItems: 'center', gap: '12px' } },
+  h('div', { style: { flex: '1', minWidth: '0' } },
+    h('div.sc-head', null, icon('grid-2x2', 'sm'),
+      h('span', { text: t('settings.compactionTitle') })),
+    h('div.sc-hint', { text: t('settings.compactionHint') })),
+  h('button.switch', {
+    type: 'button',
+    class: data.compaction_enabled ? 'on' : null,
+    role: 'switch',
+    'data-testid': 'settings-compaction-toggle',
+    'aria-checked': data.compaction_enabled ? 'true' : 'false',
+    onclick: () => saveSettings({
+      understanding: { compaction_enabled: !data.compaction_enabled },
+    }),
+  })),
+  h('div', { style: { borderTop: '1px solid var(--border-subtle)', paddingTop: '12px',
+    display: 'flex', alignItems: 'center', gap: '12px' } },
+  h('div', { style: { flex: '1', minWidth: '0' } },
+    h('div.sc-head', null, icon('activity', 'sm'),
+      h('span', { text: t('settings.incrementalTitle') })),
+    h('div.sc-hint', { text: t('settings.incrementalHint') })),
+  h('button.switch', {
+    type: 'button',
+    class: (data.incremental_enabled && data.narrative_enabled) ? 'on' : null,
+    role: 'switch',
+    'data-testid': 'settings-incremental-toggle',
+    'aria-checked': (data.incremental_enabled && data.narrative_enabled) ? 'true' : 'false',
+    onclick: () => {
+      const next = !(data.incremental_enabled && data.narrative_enabled);
+      saveSettings({
+        understanding: { incremental_enabled: next, narrative_enabled: next },
+      });
+    },
+  }))));
 
   // 场景与增强：场景关注重点 + 按需展开的视觉结构增强 + 折叠的场景基线。
   wrap.appendChild(h('div.label', { style: { marginTop: '8px', marginBottom: '-4px' },

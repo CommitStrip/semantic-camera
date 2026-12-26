@@ -284,3 +284,15 @@ def test_installer_and_desktop_manifest_follow_windows_guidelines():
 
     main_cs = (root / "desktop" / "win11" / "MainWindow.cs").read_text(encoding="utf-8")
     assert "SystemIcons.Shield" not in main_cs
+
+
+def test_installer_protected_dir_uses_shellexec_runas_and_closes_old_wizard():
+    """选到受保护目录时必须用 ShellExec('runas', ...) 触发真实 UAC 并关闭旧向导。"""
+    text = _iss_text()
+    relaunch_block = text.split("function RelaunchAsAdminWithDir", 1)[1].split("end;", 1)[0]
+    assert "ShellExec('runas'" in relaunch_block
+    assert "/ALLUSERS" in relaunch_block
+    assert "Exec(ExpandConstant('{srcexe}')" not in relaunch_block
+    assert "HandedOffToElevated := True;" in text
+    assert "WizardForm.Close;" in text
+    assert "procedure CancelButtonClick" in text

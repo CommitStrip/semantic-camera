@@ -177,6 +177,7 @@ class VusObservationAdapter:
         self._source_anchor = None
         self._wall_anchor = None
         self._reanchors = 0
+        self._prev_small_color = None
         # 媒体时钟（文件分析）：源时间戳是媒体偏移，观察时间 = 锚点 + 偏移。
         if (media_anchor is None) != (media_time_kind is None):
             raise VusContractError("媒体锚点与时间类型必须同时给出")
@@ -264,7 +265,7 @@ class VusObservationAdapter:
                 # 旧代次迟到帧 / 重复投递：消费掉但不进下游。
                 self._rejected_frames = getattr(self, "_rejected_frames", 0) + 1
                 return False, None, [], None
-        events = self.pipeline.process_frame(frame, timestamp)
+        events = list(self.pipeline.process_frame(frame, timestamp))
         if self.media_mode:
             frame_offset = self._media_offset(timestamp)
             mapped_ts = self.media_anchor + frame_offset
@@ -279,9 +280,66 @@ class VusObservationAdapter:
         capture_seq = self._frame_seq
         self._frame_seq += 1
         self.last_frame_seq = capture_seq
+        fast_size = getattr(self.pipeline, "fast_small_size", None)
+        # 实时流首帧抑制 VUS 自举 keyframe，避免静态画面开机产生空白事件。
+        if capture_seq == 0 and not self.media_mode:
+            events = [
+                ev for ev in events
+                if not (isinstance(ev, dict) and ev.get("type") == "keyframe")
+            ]
+        # 极轻彩色通道兜底：仅在 VUS 未报运动时用降采样彩图检测等亮异色目标。
+        try:
+            import cv2
+            import numpy as np
+            from .l1_change_grid import fast_color_delta
+
+            if isinstance(frame, np.ndarray) and frame.ndim == 3 and frame.shape[2] >= 3:
+                fh, fw = frame.shape[:2]
+                if fast_size and len(fast_size) == 2 and fast_size[0] and fast_size[1]:
+                    sw, sh = int(fast_size[0]), int(fast_size[1])
+                else:
+                    scale = float(getattr(self.pipeline, "fast_scale", 0.25) or 0.25)
+                    sw = max(16, int(round(fw * scale)))
+                    sh = max(16, int(round(fh * scale)))
+                small_color = cv2.resize(
+                    frame[:, :, :3], (sw, sh), interpolation=cv2.INTER_AREA)
+                has_motion = any(
+                    isinstance(ev, dict) and ev.get("type") in (
+                        "motion_start", "motion", "motion_end")
+                    for ev in events
+                )
+                prev_small = self._prev_small_color
+                if (not has_motion and prev_small is not None
+                        and prev_small.shape == small_color.shape):
+                    hit, ratio = fast_color_delta(
+                        prev_small, small_color, thresh=25, min_area_ratio=0.003)
+                    if hit and ratio < 0.55:
+                        diff = cv2.absdiff(prev_small, small_color)
+                        max_ch = np.maximum(
+                            np.maximum(diff[:, :, 0], diff[:, :, 1]),
+                            diff[:, :, 2])
+                        ys, xs = np.nonzero(max_ch > 25)
+                        if ys.size > 0:
+                            x1, x2 = int(xs.min()), int(xs.max()) + 1
+                            y1, y2 = int(ys.min()), int(ys.max()) + 1
+                            events.append({
+                                "type": "motion",
+                                "t": timestamp,
+                                "ratio": float(ratio),
+                                "motion": float(ratio),
+                                "boxes": [{
+                                    "x": x1, "y": y1,
+                                    "w": max(1, x2 - x1),
+                                    "h": max(1, y2 - y1),
+                                }],
+                                "source": "color_delta",
+                            })
+                            fast_size = fast_size or (sw, sh)
+                self._prev_small_color = small_color
+        except Exception:  # noqa: BLE001
+            pass
         observations = []
         counts = {}
-        fast_size = getattr(self.pipeline, "fast_small_size", None)
         # 语义门控：把"有意义的运动"与"原地抖动/光线变化"分开。
         # 只在**运动类**事件上判：change 事件是画面级变化信号，仍按原样
         # 记录（它们不直接开车件），这里过滤的是会触发事件的那些。

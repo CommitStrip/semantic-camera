@@ -1971,6 +1971,13 @@ def settings_view(state):
             "channel": l3.get("channel") or "transformers",
             "dtype": l3.get("dtype") or "float32",
             "onset_frames": onset_frames,
+            "compaction_enabled": bool(
+                (l3.get("compaction") or {}).get("enabled") is True
+                if isinstance(l3.get("compaction"), dict) else False),
+            "incremental_enabled": bool(
+                (l3.get("incremental") or {}).get("enabled") is True
+                if isinstance(l3.get("incremental"), dict) else False),
+            "narrative_enabled": l3.get("narrative") is True,
             "policy": {
                 "role": policy.get("role") or "generic",
                 "venue_note": policy.get("venue_note") or "",
@@ -1998,6 +2005,8 @@ def save_settings(state, payload):
     general = body.get("general") if isinstance(body.get("general"), dict) else {}
     events_in = body.get("events") if isinstance(body.get("events"), dict) else {}
     l2_in = body.get("l2") if isinstance(body.get("l2"), dict) else {}
+    understanding_in = (body.get("understanding")
+                        if isinstance(body.get("understanding"), dict) else {})
     autostart_applied = None
     if "autostart" in general:
         from . import win11_autostart
@@ -2017,6 +2026,9 @@ def save_settings(state, payload):
     new_merge_gap = None
     new_quiesce = None
     new_merge_mode = None
+    new_compaction = None
+    new_incremental = None
+    new_narrative = None
     # 唯一保留期：事件与录像共用。旧字段名仍然接受，但都写同一个值。
     retention_key = next((key for key in (
         "retention_days", "event_retention_days", "record_retention_days")
@@ -2166,6 +2178,35 @@ def save_settings(state, payload):
             changed = True
         if l2_sec.get("enabled") is True:
             venue.setdefault("enhancement", {})["enabled"] = True
+    if understanding_in:
+        l3_sec = venue.setdefault("l3", {})
+        if "compaction_enabled" in understanding_in:
+            val = understanding_in["compaction_enabled"]
+            if type(val) is not bool:
+                return {"ok": False, "reason": "invalid_compaction_enabled"}, 400
+            l3_sec.setdefault("compaction", {})["enabled"] = val
+            new_compaction = val
+            changed = True
+        if "incremental_enabled" in understanding_in:
+            val = understanding_in["incremental_enabled"]
+            if type(val) is not bool:
+                return {"ok": False, "reason": "invalid_incremental_enabled"}, 400
+            inc_sec = l3_sec.setdefault("incremental", {})
+            inc_sec["enabled"] = val
+            if val:
+                if float(inc_sec.get("min_interval_s") or 0) <= 0:
+                    inc_sec["min_interval_s"] = 10
+                if float(inc_sec.get("max_wait_s") or 0) <= 0:
+                    inc_sec["max_wait_s"] = 60
+            new_incremental = val
+            changed = True
+        if "narrative_enabled" in understanding_in:
+            val = understanding_in["narrative_enabled"]
+            if type(val) is not bool:
+                return {"ok": False, "reason": "invalid_narrative_enabled"}, 400
+            l3_sec["narrative"] = val
+            new_narrative = val
+            changed = True
     if not changed and autostart_applied is not None:
         return {"ok": True, "restart_required": False, "applied_live": True}, 200
     if not changed:
@@ -2180,12 +2221,18 @@ def save_settings(state, payload):
             and not l2_in
             and (new_push is not None or new_desktop is not None
                  or new_merge_gap is not None or new_quiesce is not None
-                 or new_merge_mode is not None)
+                 or new_merge_mode is not None
+                 or new_compaction is not None
+                 or new_incremental is not None
+                 or new_narrative is not None)
             and callable(apply_fn)):
         try:
             apply_fn(push_policy=new_push, desktop_notify=new_desktop,
                      merge_gap_s=new_merge_gap, quiesce_s=new_quiesce,
-                     merge_mode=new_merge_mode)
+                     merge_mode=new_merge_mode,
+                     compaction_enabled=new_compaction,
+                     incremental_enabled=new_incremental,
+                     narrative_enabled=new_narrative)
             return {"ok": True, "restart_required": False, "applied_live": True}, 200
         except Exception:  # noqa: BLE001
             pass

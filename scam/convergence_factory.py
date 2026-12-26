@@ -836,9 +836,37 @@ def build_runtime(venue, cameras, *, event_db, stop_event=None,
     # 运动判官复用同一个理解客户端：帧差判据含糊时问它"这值得记一笔吗"。
     # 只借用已有客户端，不额外建连接；理解关闭时它是 None，判官自动放行。
     runtime.verdict_client = understanding_provider
+    l1_budget = _build_l1_budget(l3_cfg)
+    if l1_budget is not None and hasattr(runtime, "understanding"):
+        runtime.understanding.l1_budget = l1_budget
     if needs_async_warmup and hasattr(runtime, "understanding"):
         runtime.understanding._needs_warmup = True
     return runtime
+
+
+def _build_l1_budget(l3_cfg):
+    """按 l3.compaction 配置构建覆盖保证 L1Budget；未启用返回 None（沿用默认）。"""
+    comp = (l3_cfg or {}).get("compaction")
+    if not isinstance(comp, dict) or comp.get("enabled") is not True:
+        return None
+    from .slow_path import L1Budget
+
+    max_frames = int((l3_cfg or {}).get("onset_frames") or 3)
+    comp_cfg = {
+        k: v for k, v in comp.items()
+        if k in ("cell_size", "ssim_threshold", "pixel_diff_threshold",
+                 "min_changed_pixels", "enable_staggered")
+    }
+    kwargs = {
+        "max_frames": max_frames,
+        "coverage_compaction": True,
+        "compaction_cfg": comp_cfg,
+    }
+    if comp.get("max_change_crops") is not None:
+        kwargs["max_change_crops"] = int(comp["max_change_crops"])
+    if comp.get("degrade_crop_side") is not None:
+        kwargs["degrade_crop_side"] = int(comp["degrade_crop_side"])
+    return L1Budget(**kwargs)
 
 
 def _local_environment_provider(venue, understanding_provider):
