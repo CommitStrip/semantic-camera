@@ -23,7 +23,11 @@ python packaging/build_macos.py --dmg
 
 ## 发布与签名
 
-当前构建脚本只做 ad-hoc 签名，生成的 `.dmg` 用于开发和受控测试，不是可公开分发的发布包。公开分发前，需要用 Developer ID Application 签署所有可执行文件、启用 Hardened Runtime 并加入可信时间戳；随后用 Apple `notarytool` 公证、staple 票据，并在干净的 Mac 上通过 Gatekeeper 验证。单独通过 `codesign --verify` 不代表 Gatekeeper 会接受该应用。
+本地 `python packaging/build_macos.py --dmg` 仍只做 ad-hoc 签名，产物仅用于开发和受控测试。公开发布走 `.github/workflows/release-macos.yml`：它要求 Developer ID Application 证书和 App Store Connect API key，按嵌套代码从内到外签名、启用 Hardened Runtime、加入可信时间戳，再用 Apple `notarytool` 公证并 staple。签名、公证、staple、`spctl` 任一步失败都会停止，且不会上传资产。
+
+在 GitHub 仓库 Actions secrets 中配置 `MACOS_CERTIFICATE_P12_BASE64`、`MACOS_CERTIFICATE_PASSWORD`、`APPLE_API_KEY_P8_BASE64`、`APPLE_API_KEY_ID` 和 `APPLE_API_ISSUER_ID`。随后推送与 `pyproject.toml` 版本一致的 `v<version>` 标签。成功后工作流只创建或更新**草稿** Release；核对 Windows 安装包和 Mac DMG 后，再由发布负责人手动发布。工作流不修改已公开的 Release。
+
+当前 `v0.2.1` 标签早于 macOS 实现，不能用它生成 Mac 包；下一版需在 macOS PR 合并后使用新版本号和新标签。即使 CI 中 Gatekeeper 检查通过，首次公开前仍应在干净 Mac 上做安装/启动验收。
 
 开发模式直接运行壳（指向本机 `.venv`）：
 ```bash
