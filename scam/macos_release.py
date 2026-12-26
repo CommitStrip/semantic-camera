@@ -96,7 +96,14 @@ def _run(
     *,
     sensitive_values: tuple[str, ...] = (),
 ) -> subprocess.CompletedProcess[str]:
-    result = subprocess.run(command, capture_output=True, text=True, check=False)
+    result = subprocess.run(
+        command,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
     if result.returncode:
         output = (result.stdout + result.stderr).strip()
         for value in sensitive_values:
@@ -527,6 +534,8 @@ def sign_notarize_release(
                         ["hdiutil", "detach", mount_dir],
                         capture_output=True,
                         text=True,
+                        encoding="utf-8",
+                        errors="replace",
                         check=False,
                     )
         finally:
@@ -542,12 +551,16 @@ def sign_notarize_release(
                     ],
                     capture_output=True,
                     text=True,
+                    encoding="utf-8",
+                    errors="replace",
                     check=False,
                 )
             subprocess.run(
                 ["security", "delete-keychain", str(keychain)],
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 check=False,
             )
 
