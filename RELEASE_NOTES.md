@@ -1,4 +1,4 @@
-# 发布说明 / RELEASE NOTES · v0.2.1
+# 发布说明 / RELEASE NOTES · v0.3.0
 
 > Windows 11 桌面工作站候选发布包。本安装包**未代码签名**，首次运行 Windows SmartScreen 会提示「未知发布者」。
 
@@ -6,7 +6,7 @@
 
 | 项目 | 内容 |
 |---|---|
-| 版本 | `0.2.1`（唯一版本源：`pyproject.toml` `[project].version`） |
+| 版本 | `0.3.0`（唯一版本源：`pyproject.toml` `[project].version`） |
 | 桌面壳 | 自包含 .NET 8 WPF + WebView2（`语义摄像头.exe`，自带 .NET 8 Desktop Runtime） |
 | 后端引擎 | PyInstaller 冻结独立后端（`backend\semantic-camera-backend.exe`） |
 | 安装器身份 | 正式生产 AppId（`{BBA9D479-0BB1-4AF0-961A-CE9D645639B9}`），支持安装目录自选、单用户免提权与可选管理员提权安装 |
@@ -35,7 +35,7 @@
 
 ## 安装、升级与卸载
 
-- **安装与升级**：双击 `SemanticCamera-Setup-0.2.1.exe` 按向导完成安装（同 AppId 可直接覆盖升级，默认保留用户配置与数据目录 `%LOCALAPPDATA%\semantic-camera`）。
+- **安装与升级**：双击 `SemanticCamera-Setup-0.3.0.exe` 按向导完成安装（同 AppId 可直接覆盖升级，默认保留用户配置与数据目录 `%LOCALAPPDATA%\semantic-camera`）。
 - **卸载**：通过 Windows「已安装的应用」或开始菜单卸载入口执行；卸载前若程序仍在后台值守，安装器会引导用户正常关闭而非强杀，且默认保留 `%LOCALAPPDATA%\semantic-camera` 中的用户配置、事件数据库与录像文件。
 
 ## 源码开发与构建参考
