@@ -11,8 +11,10 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
 import json
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -38,16 +40,33 @@ def _sha256(path):
     return digest.hexdigest()
 
 
-def resolve_source():
-    """定位开发机 VUS 检出；必须是指定提交，否则拒绝内置。"""
-    sys.path.insert(0, str(REPO))
-    import vus
-    from scam.vus_adapter import vus_source_commit
-    root = Path(vus.__file__).resolve().parent
-    commit = vus_source_commit(vus)
+def _verify_source_root(source_root):
+    root = Path(source_root).resolve()
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(root), "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=10,
+            check=True,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise SystemExit("无法校验 VUS 源码身份：%s" % (root,)) from exc
+    commit = result.stdout.strip()
     if commit != TESTED_COMMIT:
         raise SystemExit("VUS 提交不符：%r，要求 %s" % (commit, TESTED_COMMIT))
     return root
+
+
+def resolve_source():
+    """定位 VUS 检出并验证固定提交，不导入其可选重依赖。"""
+    sys.path.insert(0, str(REPO))
+    spec = importlib.util.find_spec("vus")
+    if spec is None or spec.origin is None:
+        raise SystemExit("缺少 VUS 源码检出，无法构建随包运行时")
+    return _verify_source_root(Path(spec.origin).resolve().parent)
 
 
 def vendor(dest, *, source_root=None):
@@ -56,7 +75,7 @@ def vendor(dest, *, source_root=None):
     target = vendor_root / "vus"
     if target.exists():
         raise SystemExit("目标已存在，拒绝覆盖：%s" % (target,))
-    source = Path(source_root).resolve() if source_root else resolve_source()
+    source = _verify_source_root(source_root) if source_root else resolve_source()
     target.mkdir(parents=True)
     files = {}
     for name in MODULES:

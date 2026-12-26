@@ -47,7 +47,18 @@ jobs:
           brew list ffmpeg >/dev/null 2>&1 || brew install ffmpeg
           python scripts/fetch_models.py --model rtmdet-n-person
 
+      - name: Checkout pinned VUS source for vendoring
+        run: |
+          vus_commit="$(python -c 'from scripts.vendor_vus import TESTED_COMMIT; print(TESTED_COMMIT)')"
+          vus_checkout="$RUNNER_TEMP/video-understanding-skill"
+          git clone --filter=blob:none --no-checkout \
+            https://github.com/CommitStrip/video-understanding-skill.git "$vus_checkout"
+          git -C "$vus_checkout" checkout --quiet --detach "$vus_commit"
+          test "$(git -C "$vus_checkout" rev-parse HEAD)" = "$vus_commit"
+
       - name: Build arm64 app
+        env:
+          SCAM_VUS_SOURCE_ROOT: ${{ runner.temp }}/video-understanding-skill/vus
         run: |
           test "$(uname -m)" = "arm64"
           python packaging/build_macos.py

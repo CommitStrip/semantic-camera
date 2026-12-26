@@ -91,7 +91,10 @@ def build_pyinstaller_backend(backend_dest: Path) -> None:
     if os.environ.get("SCAM_BUILD_SKIP_VUS_VENDOR") != "1":
         sys.path.insert(0, str(REPO))
         from scripts.vendor_vus import vendor as vendor_vus
-        vendored = vendor_vus(backend_dest)
+        vendored = vendor_vus(
+            backend_dest,
+            source_root=os.environ.get("SCAM_VUS_SOURCE_ROOT"),
+        )
         print(f"[build_macos] VUS 精简运行时已内置：{vendored['files']} 个文件")
 
 
