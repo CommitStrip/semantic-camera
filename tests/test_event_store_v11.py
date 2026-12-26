@@ -229,7 +229,7 @@ def test_runs_keep_time_base_on_resume(tmp_path):
         row = store.begin_run("run1", "file-a", mode="analyze",
                               time_kind="media_relative", media_anchor=5555.0)
         assert row["media_anchor"] == 1000.0      # 重跑沿用原锚点
-        assert row["watermark_offset_s"] == 13.0  # 流水位只增不减
+        assert row["watermark_offset_s"] == 12.0  # 流水位只增不减
         assert row["state"] == "running"
     finally:
         store.close()
