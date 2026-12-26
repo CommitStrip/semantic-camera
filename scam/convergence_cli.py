@@ -418,6 +418,7 @@ def main(argv=None, *, edition=None, stop_event=None, lifecycle_hook=None):
         state = WorkbenchState(event_db, config_path=args.config,
                                legacy_db=legacy_zone_db)
         state.convergence_db = event_db
+        state.baseline_db = WIN11_WORKSTATION.default_db()
         try:
             server = bind_workbench(WorkbenchServer, state,
                                     root=_active.get() or entry_root(argv),
@@ -543,8 +544,7 @@ def main(argv=None, *, edition=None, stop_event=None, lifecycle_hook=None):
         state.understanding_enabled = bool((venue.get("l3") or {}).get("enabled"))
         _env_provider = _local_environment_provider(
             venue, getattr(runtime, "understanding_provider", None))
-        if _env_provider is not None:
-            state.environment_provider = _env_provider
+        state.environment_provider = _env_provider
     tray = None
     if server is not None:
         threading.Thread(target=server.serve_forever, daemon=True).start()

@@ -296,7 +296,8 @@ class VusObservationAdapter:
             if isinstance(frame, np.ndarray) and frame.ndim == 3 and frame.shape[2] >= 3:
                 fh, fw = frame.shape[:2]
                 if fast_size and len(fast_size) == 2 and fast_size[0] and fast_size[1]:
-                    sw, sh = int(fast_size[0]), int(fast_size[1])
+                    # SmartPipeline.fast_small_size 为 (H, W)
+                    sh, sw = int(fast_size[0]), int(fast_size[1])
                 else:
                     scale = float(getattr(self.pipeline, "fast_scale", 0.25) or 0.25)
                     sw = max(16, int(round(fw * scale)))
@@ -322,19 +323,21 @@ class VusObservationAdapter:
                         if ys.size > 0:
                             x1, x2 = int(xs.min()), int(xs.max()) + 1
                             y1, y2 = int(ys.min()), int(ys.max()) + 1
+                            bw = max(1, x2 - x1)
+                            bh = max(1, y2 - y1)
                             events.append({
                                 "type": "motion",
                                 "t": timestamp,
                                 "ratio": float(ratio),
                                 "motion": float(ratio),
                                 "boxes": [{
+                                    "bbox": [x1, y1, bw, bh],
                                     "x": x1, "y": y1,
-                                    "w": max(1, x2 - x1),
-                                    "h": max(1, y2 - y1),
+                                    "w": bw, "h": bh,
                                 }],
                                 "source": "color_delta",
                             })
-                            fast_size = fast_size or (sw, sh)
+                            fast_size = fast_size or (sh, sw)
                 self._prev_small_color = small_color
         except Exception:  # noqa: BLE001
             pass
@@ -359,7 +362,7 @@ class VusObservationAdapter:
                     ratio = float(event.get("ratio") or 0.0)
                 except (TypeError, ValueError):
                     ratio = 0.0
-                gw, gh = (fast_size or (16, 16))
+                gh, gw = (fast_size or (16, 16))
                 meaningful, why = gate.judge(list(boxes), ratio,
                                              int(gw), int(gh))
                 if not meaningful:

@@ -709,12 +709,27 @@ class ConvergenceRuntime:
                 payload = _parse_payload_dict(getattr(observation, "payload", None)) or {}
                 size = payload.get("fast_size")
                 boxes = payload.get("boxes")
-                if not size or not boxes:
+                if not size or len(size) < 2 or not boxes:
+                    regions = None
+                    break
+                sh, sw = float(size[0]), float(size[1])
+                if sh <= 0 or sw <= 0:
                     regions = None
                     break
                 for box in boxes:
-                    x, y, w, h = box.get("bbox") if isinstance(box, dict) else box
-                    regions.append((x / size[1], y / size[0], w / size[1], h / size[0]))
+                    coords = None
+                    if isinstance(box, dict):
+                        bbox = box.get("bbox")
+                        if isinstance(bbox, (list, tuple)) and len(bbox) == 4:
+                            coords = bbox
+                        elif all(k in box for k in ("x", "y", "w", "h")):
+                            coords = (box["x"], box["y"], box["w"], box["h"])
+                    elif isinstance(box, (list, tuple)) and len(box) == 4:
+                        coords = box
+                    if coords is None:
+                        continue
+                    x, y, w, h = coords
+                    regions.append((x / sw, y / sh, w / sw, h / sh))
             if observations:
                 time_kwargs["change_regions"] = regions
             object_observations, decisions = detection.step(

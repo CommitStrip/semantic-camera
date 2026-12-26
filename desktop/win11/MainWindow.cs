@@ -110,8 +110,7 @@ public partial class MainWindow : Window
             _status.Text = page == "setup"
                 ? "首次配置：请完成设置向导（完成后自动进入工作台）。"
                 : "正在打开界面…";
-            if (Uri.TryCreate(url, UriKind.Absolute, out var uri))
-                _view.Source = uri;
+            NavigateTo(url);
         });
         _session.Ready += origin => Dispatcher.Invoke(() =>
         {
@@ -406,14 +405,49 @@ public partial class MainWindow : Window
         {
             if (!IsAllowed(args.Uri)) args.Cancel = true;
         };
+        core.NavigationCompleted += (_, args) =>
+        {
+            if (!args.IsSuccess
+                && args.WebErrorStatus != CoreWebView2WebErrorStatus.OperationCanceled)
+            {
+                _status.Text = $"页面加载失败：{args.WebErrorStatus}";
+            }
+        };
+        core.ProcessFailed += (_, args) =>
+        {
+            _status.Text = $"界面渲染进程异常（{args.ProcessFailedKind}），可从「应用操作」重启后台或重新打开窗口。";
+        };
+        core.WebResourceResponseReceived += (_, args) =>
+        {
+            try
+            {
+                var status = args.Response?.StatusCode ?? 0;
+                var uri = args.Request?.Uri ?? "";
+                if (status >= 400 && (uri.Contains("/js/", StringComparison.OrdinalIgnoreCase)
+                    || uri.Contains("/assets/", StringComparison.OrdinalIgnoreCase)))
+                {
+                    var path = Uri.TryCreate(uri, UriKind.Absolute, out var u) ? u.AbsolutePath : uri;
+                    _status.Text = $"{_status.Text} · 资源异常 {status} {path}";
+                }
+            }
+            catch (Exception) { }
+        };
         core.WebMessageReceived += (_, _) => { /* 页面消息不得触发 shell */ };
         _navigationReady = true;              // 保护已装好，之后才允许导航
-        if (_pendingNavigate is { } pending &&
-            Uri.TryCreate(pending, UriKind.Absolute, out var pendingUri))
+        if (_pendingNavigate is { } pending)
         {
-            _view.Source = pendingUri;
+            NavigateTo(pending);
             _pendingNavigate = null;
         }
+    }
+
+    private void NavigateTo(string url)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)) return;
+        if (_view.CoreWebView2 is { } core)
+            core.Navigate(uri.AbsoluteUri);
+        else
+            _view.Source = uri;
     }
 
     private static bool TryOrigin(string url, out string origin)

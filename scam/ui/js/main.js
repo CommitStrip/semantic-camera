@@ -395,13 +395,24 @@ async function refresh(route) {
 async function loadSprite() {
   const host = document.getElementById('sprite-host');
   if (!host) return;
+  let controller = null;
+  let timer = null;
   try {
-    const response = await fetch('assets/icons.svg', { cache: 'no-store' });
+    if (typeof AbortController !== 'undefined') {
+      controller = new AbortController();
+      timer = setTimeout(() => { try { controller.abort(); } catch (e) {} }, 3000);
+    }
+    const response = await fetch('assets/icons.svg', {
+      cache: 'no-store',
+      signal: controller ? controller.signal : undefined,
+    });
     if (!response.ok) return;
     const text = await response.text();
     host.innerHTML = text;
   } catch (error) {
     console.warn('[icons] sprite 加载失败，界面使用文字标签', error);
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 }
 
@@ -453,7 +464,8 @@ function wireStore() {
 }
 
 async function boot() {
-  await loadSprite();
+  window.__uiBooted = true;
+  loadSprite();
   initTheme();
   if (SETUP_MODE) {
     // 配置模式：路由直接进入首次引导，不装配主服务的 store / SSE / 定时器。

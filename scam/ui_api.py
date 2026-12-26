@@ -774,6 +774,10 @@ def _event_rows(store, *, camera=None, day=None, status=None, category=None,
 def _filter_status(store, rows, status, *, understanding_disabled=False):
     if not status or status == "all":
         return rows
+    fail_reasons = (
+        ("failed", "throttled", "dropped") if understanding_disabled
+        else ("failed", "throttled", "dropped", "provider_unavailable")
+    )
     keep = []
     for row in rows:
         picked, _delivered = _pending_state(store, row["event_id"])
@@ -786,14 +790,15 @@ def _filter_status(store, rows, status, *, understanding_disabled=False):
             continue
         if status == "attention" and not (
                 picked == "pending" or
-                (reason in ("failed", "throttled", "dropped",
-                            "provider_unavailable") and not described)):
+                (reason in fail_reasons and not described)):
             continue
-        # 「分析未完成」= 分析中 + 排队 + 部分跳过 + 失败（未开启理解时不把 open 算作分析中）
+        # 「分析未完成」= 分析中 + 排队 + 部分跳过 + 失败（未开启理解时不把 open 或 provider_unavailable 算作未完成）
         if status == "unfinished" and not (
-                not described and (reason is not None
-                                   or (row["state"] == "open"
-                                       and not understanding_disabled))):
+                not described and (
+                    (reason is not None and not (
+                        understanding_disabled and reason == "provider_unavailable"))
+                    or (row["state"] == "open"
+                        and not understanding_disabled))):
             continue
         keep.append(row)
     return keep
@@ -1268,6 +1273,11 @@ def attention_events(state, *, limit=3):
     if store is None:
         return []
     try:
+        disabled = _understanding_disabled(state)
+        fail_reasons = (
+            ("failed", "throttled", "dropped") if disabled
+            else ("failed", "throttled", "dropped", "provider_unavailable")
+        )
         rows = [dict(row) for row in store.conn.execute(
             "SELECT event_id, camera_id, t_start, t_last, t_end, end_reason,"
             " state FROM events ORDER BY t_start DESC LIMIT 200").fetchall()]
@@ -1277,9 +1287,7 @@ def attention_events(state, *, limit=3):
             status, _delivered = _pending_state(store, row["event_id"])
             understanding = _understanding(store, row["event_id"])
             described = bool(_latest_description(store, row["event_id"]))
-            failed = (not described and understanding.get("reason") in
-                      ("failed", "throttled", "dropped",
-                       "provider_unavailable"))
+            failed = (not described and understanding.get("reason") in fail_reasons)
             if status != "pending" and not failed:
                 continue
             latest = _latest_description(store, row["event_id"])

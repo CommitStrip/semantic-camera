@@ -883,6 +883,8 @@ def _local_environment_provider(venue, understanding_provider):
 def _auto_establish_baselines(server, runtime, cameras, *,
                               wait_s=20.0, timeout_s=60.0):
     """后台线程为缺少环境基线的相机自动建立一次。"""
+    if getattr(runtime, "understanding_provider", None) is None:
+        return
     db_path = getattr(runtime, "baseline_db_path", None)
     if not db_path:
         return
