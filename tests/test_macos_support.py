@@ -248,6 +248,15 @@ def test_resolve_torch_device_mps():
         resolve_torch_device("mps", torch_mod=fake_torch_cpu)
 
 
+def _load_build_macos():
+    import importlib.util
+    path = Path(__file__).resolve().parent.parent / "packaging" / "build_macos.py"
+    spec = importlib.util.spec_from_file_location("build_macos_probe", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def test_macos_info_plist_camera_and_loopback_permissions():
     plist_path = Path(__file__).resolve().parent.parent / "desktop" / "macos" / "Info.plist"
     raw = plist_path.read_text(encoding="utf-8").replace("__VERSION__", "0.2.1")
@@ -255,6 +264,13 @@ def test_macos_info_plist_camera_and_loopback_permissions():
     assert data["NSCameraUsageDescription"]
     assert data["NSLocalNetworkUsageDescription"]
     assert data["NSAppTransportSecurity"]["NSAllowsLocalNetworking"] is True
+    assert data["CFBundleIconFile"] + ".icns" == _load_build_macos().ICON_NAME
+
+
+def test_macos_min_version_follows_bundled_binaries():
+    builder = _load_build_macos()
+    assert builder.highest_min_macos("    minos 11.0\n      sdk 26.5\n") == "13.0"
+    assert builder.highest_min_macos("    minos 9.0\n    minos 26.0\n    minos 15.0\n") == "26.0"
 
 
 def test_rtmdet_auto_providers_fall_back_to_cpu_on_inference_error(monkeypatch):

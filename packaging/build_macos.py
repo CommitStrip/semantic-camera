@@ -26,6 +26,9 @@ WORK_ROOT = REPO / "build" / "macos"
 APP_BUNDLE_NAME = "SemanticCamera.app"
 EXECUTABLE_NAME = "SemanticCamera"
 BACKEND_NAME = "semantic-camera-backend"
+ICON_SOURCE = REPO / "docs" / "logo-512.png"
+ICON_NAME = "SemanticCamera.icns"
+MIN_MACOS = "13.0"
 
 
 def read_project_version() -> str:
@@ -45,12 +48,60 @@ def build_swift_shell(output_binary: Path) -> None:
     cmd = [
         swiftc,
         "-O",
+        "-target", f"{platform.machine()}-apple-macos{MIN_MACOS}",
         "-framework", "Cocoa",
         "-framework", "WebKit",
         "-o", str(output_binary),
         *sources,
     ]
     subprocess.run(cmd, check=True)
+
+
+def build_app_icon(output_icns: Path) -> None:
+    iconset = WORK_ROOT / "SemanticCamera.iconset"
+    if iconset.exists():
+        shutil.rmtree(iconset)
+    iconset.mkdir(parents=True)
+    for points in (16, 32, 128, 256, 512):
+        for scale in (1, 2):
+            pixels = points * scale
+            if pixels > 512:
+                continue
+            suffix = "@2x" if scale == 2 else ""
+            subprocess.run(
+                ["sips", "-z", str(pixels), str(pixels), str(ICON_SOURCE),
+                 "--out", str(iconset / f"icon_{points}x{points}{suffix}.png")],
+                check=True, stdout=subprocess.DEVNULL)
+    subprocess.run(["iconutil", "-c", "icns", "-o", str(output_icns), str(iconset)],
+                   check=True)
+
+
+def highest_min_macos(otool_output: str, floor: str = MIN_MACOS) -> str:
+    """从 otool -l 输出取最高的最低系统版本，不低于 floor。"""
+    versions = [floor]
+    versions += re.findall(r"^\s*minos (\d+(?:\.\d+)*)", otool_output, re.MULTILINE)
+    versions += re.findall(
+        r"cmd LC_VERSION_MIN_MACOSX\n\s*cmdsize \d+\n\s*version (\d+(?:\.\d+)*)",
+        otool_output)
+    return max(versions, key=lambda v: tuple(int(part) for part in v.split(".")))
+
+
+def bundle_min_macos(contents: Path) -> str:
+    """随包 Python/ffmpeg 可能要求比外壳更高的系统；Info.plist 必须如实声明。"""
+    magics = {b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe"}
+    binaries = []
+    for path in contents.rglob("*"):
+        if path.is_file() and not path.is_symlink():
+            with path.open("rb") as handle:
+                if handle.read(4) in magics:
+                    binaries.append(str(path))
+    result = MIN_MACOS
+    for start in range(0, len(binaries), 50):
+        output = subprocess.run(
+            ["otool", "-l", *binaries[start:start + 50]], check=True,
+            capture_output=True, text=True, encoding="utf-8", errors="replace").stdout
+        result = highest_min_macos(output, result)
+    return result
 
 
 def build_pyinstaller_backend(backend_dest: Path) -> None:
@@ -112,13 +163,15 @@ def assemble_app_bundle(*, shell_only: bool = False) -> Path:
 
     build_swift_shell(macos_dir / EXECUTABLE_NAME)
 
-    plist_text = INFO_PLIST_TEMPLATE.read_text(encoding="utf-8").replace(
-        "__VERSION__", version
-    )
-    (contents / "Info.plist").write_text(plist_text, encoding="utf-8")
+    build_app_icon(resources_dir / ICON_NAME)
 
     if not shell_only:
         build_pyinstaller_backend(resources_dir / "backend")
+
+    plist_text = INFO_PLIST_TEMPLATE.read_text(encoding="utf-8").replace(
+        "__VERSION__", version
+    ).replace("__MIN_MACOS__", bundle_min_macos(contents))
+    (contents / "Info.plist").write_text(plist_text, encoding="utf-8")
 
     # 未签名的包 codesign --verify 不通过、Gatekeeper 直接拒绝；先做 ad-hoc 签名。
     subprocess.run(["codesign", "--force", "--deep", "--sign", "-", str(app_path)],

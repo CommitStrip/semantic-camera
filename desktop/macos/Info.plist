@@ -8,6 +8,8 @@
     <string>语义摄像头</string>
     <key>CFBundleExecutable</key>
     <string>SemanticCamera</string>
+    <key>CFBundleIconFile</key>
+    <string>SemanticCamera</string>
     <key>CFBundleIdentifier</key>
     <string>com.semantic-camera.desktop</string>
     <key>CFBundleInfoDictionaryVersion</key>
@@ -21,7 +23,7 @@
     <key>CFBundleVersion</key>
     <string>__VERSION__</string>
     <key>LSMinimumSystemVersion</key>
-    <string>13.0</string>
+    <string>__MIN_MACOS__</string>
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSCameraUsageDescription</key>
